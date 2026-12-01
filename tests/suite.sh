@@ -480,6 +480,12 @@ test_git_branch_pr_and_clean() {
   mkdir -p "$fakebin" "$not_repo" || { rm -rf "$repo"; return 1; }
   cat >"$fakebin/gh" <<'EOF'
 #!/bin/sh
+if [ "$1" = api ]; then
+  printf 'open-pr\t%s\topen\t101\n' "$(git rev-parse open-pr)"
+  printf 'closed-pr\t%s\tclosed\t301\n' "$(git rev-parse alias-closed)"
+  printf 'moved-pr\t%s\tmerged\t401\n' "$(git rev-parse main)"
+  exit 0
+fi
 state=""
 while [ "$#" -gt 0 ]; do
   if [ "$1" = "--state" ]; then
@@ -575,6 +581,27 @@ EOF
     command git show-ref --verify --quiet refs/heads/no-pr || return 1
     command git show-ref --verify --quiet refs/heads/backup/checked-out || return 1
     command git show-ref --verify --quiet refs/heads/other/keep || return 1
+
+    command git --git-dir="$remote" symbolic-ref HEAD refs/heads/main
+    git switch -qc closed-pr
+    git commit --allow-empty -qm "closed PR work"
+    git push -qu origin closed-pr
+    git branch --track alias-closed origin/closed-pr
+    git branch moved-pr
+    git branch young
+    git switch -q main
+    output="$(awk 'BEGIN { for (i=0; i<32; i++) print "n" }' | git branch --clean --stale 30)" || return 1
+    printf '%s\n' "$output" | command grep 'alias-closed .*exact head of closed PR #301' >/dev/null || return 1
+    printf '%s\n' "$output" | command grep 'no-pr .*reachable from origin/main' >/dev/null || return 1
+    ! printf '%s\n' "$output" | command grep -E 'open-pr |merged-checked-out |backup/checked-out |moved-pr |young |main  ' >/dev/null || return 1
+    output="$(awk 'BEGIN { for (i=0; i<32; i++) print "n" }' | git branch --clean --stale 0)" || return 1
+    printf '%s\n' "$output" | command grep 'moved-pr .*merged PR #401 has a different tip' >/dev/null || return 1
+    printf '%s\n' "$output" | command grep 'young .*no matching PR' >/dev/null || return 1
+    # A single yes approves only the first displayed ref. EOF preserves the next.
+    output="$(printf 'y\n' | git branch --clean --stale 0)" || return 1
+    [ "$(printf '%s\n' "$output" | command grep -c 'Deleted branch')" -eq 1 ] || return 1
+    command git show-ref --verify --quiet refs/heads/open-pr || return 1
+    if git branch --clean --stale invalid >/dev/null 2>&1; then return 1; fi
 
     cd "$not_repo" || return 1
     if output="$(git branch --pr 2>&1)"; then

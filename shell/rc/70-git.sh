@@ -329,6 +329,78 @@ _git_branch_rows_include() {
     '
 }
 
+# Review integrated branches and old tips individually, including local upstream aliases.
+_git_branch_clean_stale() {
+  local days cutoff origin repo remote default_ref base rows branches branch tip stamp date upstream checked
+  local reason pr reply current upstream_remote offered
+  offered=0
+  days="${1-30}"
+  case "$days" in
+    ''|*[!0-9]*) printf 'Expected a nonnegative age in days.\n' >&2; return 2 ;;
+  esac
+  _git_branch_pr_context || return $?
+  cutoff="$(command git rev-parse --since="$days days ago")" || return $?
+  cutoff="${cutoff#--max-age=}"
+  origin="$(command git remote get-url origin)" || return $?
+  # GitHub SSH aliases and HTTPS remotes both end in owner/repository.
+  repo="${origin%.git}"
+  repo="${repo##*:}"
+  repo="$(printf '%s\n' "$repo" | awk -F / 'NF >= 2 {print $(NF-1) "/" $NF}')"
+  case "$repo" in ''|*[!a-zA-Z0-9_./-]*) printf 'Cannot identify the origin repository.\n' >&2; return 1 ;; esac
+  remote="$(command git ls-remote --symref origin HEAD)" || return $?
+  default_ref="$(printf '%s\n' "$remote" | awk '$1 == "ref:" {print $2}')"
+  base="$(printf '%s\n' "$remote" | awk '$2 == "HEAD" {print $1}')"
+  if [ -z "$default_ref" ] || ! command git cat-file -e "${base}^{commit}" 2>/dev/null; then
+    printf 'Cannot verify the origin default branch locally. Fetch origin and retry.\n' >&2
+    return 1
+  fi
+  rows="$(command gh api --paginate "repos/$repo/pulls?state=all&per_page=100" --jq '
+    .[] | select(.head.repo.full_name == .base.repo.full_name) |
+    [.head.ref, .head.sha, (if .merged_at then "merged" else .state end), .number] | @tsv')" || return $?
+  branches="$(command git for-each-ref --sort=committerdate \
+    --format='%(refname:lstrip=2)%1f%(objectname)%1f%(committerdate:unix)%1f%(committerdate:short)%1f%(upstream:remotename)%1f%(upstream:remoteref)%1f%(if)%(worktreepath)%(then)checked%(end)' refs/heads)" || return $?
+  while IFS=$'\037' read -r branch tip stamp date upstream_remote upstream checked <&3; do
+    [ -n "$branch" ] && [ -z "$checked" ] && [ "refs/heads/$branch" != "$default_ref" ] || continue
+    if [ "$upstream_remote" != origin ] || [ "$upstream" = "$default_ref" ]; then upstream=""; fi
+    upstream="${upstream#refs/heads/}"
+    pr="$(printf '%s\n' "$rows" | awk -F '\t' -v name="$branch" -v alias="$upstream" -v tip="$tip" '
+      $1 == name || $1 == alias {
+        if ($3 == "open") open = 1
+        if ($2 == tip && ($3 == "merged" || !exact)) exact = $3 " PR #" $4
+        if (!past) past = $3 " PR #" $4 " has a different tip"
+      }
+      END { print open ? "open" : (exact ? exact : past) }')" || return $?
+    case "$pr" in open*) continue ;; esac
+    if command git merge-base --is-ancestor "$tip" "$base"; then
+      reason="reachable from origin/${default_ref#refs/heads/}"
+    elif [ "$?" -ne 1 ]; then
+      return 1
+    else
+      case "$pr" in
+        *'has a different tip'|'')
+          [ "$stamp" -le "$cutoff" ] || continue
+          reason="${pr:-no matching PR}"
+          ;;
+        *) reason="exact head of $pr" ;;
+      esac
+    fi
+    offered=1
+    printf '%s  %.12s  %s  %s\nDelete this local branch? [y/N] ' "$branch" "$tip" "$date" "$reason"
+    IFS= read -r reply || { printf '\n'; return 0; }
+    case "$reply" in y|Y|yes|Yes|YES) ;; *) continue ;; esac
+    current="$(command git rev-parse --verify "refs/heads/$branch")" || return $?
+    if [ "$current" != "$tip" ]; then
+      printf 'Skipping changed branch: %s\n' "$branch" >&2
+      continue
+    fi
+    command git branch -D -- "$branch" || return $?
+  done 3<<EOF
+$branches
+EOF
+  if [ "$offered" -eq 0 ]; then printf 'No eligible local branches.\n'; fi
+  return 0
+}
+
 _git_branch_clean() {
   local branch candidate_count candidate_rows number pattern pattern_branches remote_heads reply row rows tab url
   pattern="${1-}"
@@ -691,7 +763,13 @@ git() {
         _git_branch_clean
         return $?
         ;;
-      3:--clean)
+      3:--clean|4:--clean)
+        if [ "$3" = --stale ]; then
+          shift 3
+          _git_branch_clean_stale "$@"
+          return $?
+        fi
+        [ "$#" -eq 3 ] || return 2
         _git_branch_clean "$3"
         return $?
         ;;
