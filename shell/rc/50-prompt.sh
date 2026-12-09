@@ -247,10 +247,16 @@ _npm_seg() {
 _ip_seg()     { local color="${1:-196}"; print -rn -- "[%F{${color}}$(_ip_mask)%f]-"; }
 
 __visible_len() {
-  local expanded clean
+  emulate -L zsh
+  setopt EXTENDED_GLOB
+  local expanded clean sgr=$'\e''\[[0-9;]#m'
   expanded=$(print -P -- "$1")
-  clean=$(printf "%s" "$expanded" \
-    | sed -E $'s/\x1B\\[[0-9;]*[ -\\/]*[@-~]//g; s/\x1B\\][^\a]*\a//g')
+  clean=${expanded//${~sgr}/}
+  if [[ $clean == *$'\e'* ]]; then
+    # Retain support for other control sequences supplied by the terminal or user.
+    clean=$(printf "%s" "$expanded" \
+      | sed -E $'s/\x1B\\[[0-9;]*[ -\\/]*[@-~]//g; s/\x1B\\][^\a]*\a//g')
+  fi
   print ${#clean}
 }
 
@@ -260,7 +266,6 @@ _build_prompt() {
   local previous_status="${1:-$?}"
   emulate -L zsh
   setopt EXTENDED_GLOB
-  local show_ip=1 show_npm=1 show_node=1 show_py=1 first len
   local -a prompt_colors
   local prompt_color_text
   prompt_color_text="$(_shellrc_prompt_color_codes)"
@@ -276,32 +281,37 @@ _build_prompt() {
   [[ -z ${_SHELLRC_COLIMA_VISIBLE-} ]] || colima_segment="[%F{${_SHELLRC_COLIMA_COLOR}}${_SHELLRC_COLIMA_VISIBLE}%f]-"
   local prefix="%F{250}┌%f${error_segment}$(_venv_seg)[%F{${user_color}}%n%f]-${colima_segment}[%F{${time_color}}%*%f]-"
   local suffix="[%F{70}%~%f]"
-  local middle all
-
-  local _assemble
-  _assemble() {
-    middle=""
-    (( show_ip   )) && middle+="$(_ip_seg "$ip_color")"
-    middle+="$(_git_seg)"
-    (( show_py   )) && middle+="$(_py_seg)"
-    (( show_node )) && middle+="$(_node_seg)"
-    (( show_npm  )) && middle+="$(_npm_seg)"
-    print -r -- "${prefix}${middle}${suffix}"
-  }
-
-  first=$(_assemble)
+  local branch="$(_git_seg)" versions="" segment piece candidate first len plain npm_cli
+  first="${prefix}${branch}${suffix}"
   len=$(__visible_len "$first")
 
-  # drop in priority until within cap
-  while (( len > PROMPT_MAX )); do
-    if   (( show_ip   )); then show_ip=0
-    elif (( show_npm  )); then show_npm=0
-    elif (( show_node )); then show_node=0
-    elif (( show_py   )); then show_py=0
-    else break
+  # Fit higher-priority segments first. A version manager can select a new
+  # executable on any command, so probe each visible tool afresh on each redraw.
+  for segment in py node npm ip; do
+    (( len < PROMPT_MAX )) || break
+    if [[ $segment == npm && -z ${_NPM_VERSION_CACHE-} ]] &&
+       (( PROMPT_MAX - len < 3 && ! $+functions[npm] && ! $+aliases[npm] )); then
+      npm_cli=${commands[npm]-}
+      if [[ -n $npm_cli && ${npm_cli:A} == */npm/bin/npm-cli.js ]]; then
+        # npm's version and the following IP both need at least their literal []-.
+        # Let Zsh measure custom prompt escapes which might truncate that text.
+        plain=${first//\%F\{[0-9]##\}/}
+        plain=${plain//\%[fn~*]/}${_SHELLRC_LAN_IP_CACHE-}
+        [[ $plain == *%* || $plain == *$'\e'* ]] || break
+      fi
     fi
-    first=$(_assemble)
-    len=$(__visible_len "$first")
+    if [[ $segment == ip ]]; then
+      piece=$(_ip_seg "$ip_color")
+      candidate="${prefix}${piece}${branch}${versions}${suffix}"
+    else
+      piece=$("_${segment}_seg")
+      [[ -n $piece ]] || continue
+      candidate="${prefix}${branch}${versions}${piece}${suffix}"
+    fi
+    len=$(__visible_len "$candidate")
+    (( len <= PROMPT_MAX )) || break
+    first=$candidate
+    versions+=$piece
   done
 
   PROMPT="${first}"$'\n'"%F{250}└%f[%F{213}$%f]-%F{178}🐈%f "
@@ -313,6 +323,26 @@ precmd() {
   PROMPT_MAX=${PROMPT_MAX:-$(( COLUMNS - 2 ))}
   _build_prompt "$previous_status"
 }
+
+# Use the active MacTahoe Konsole profile's ink colors for the shared prompt.
+if [[ -n ${KONSOLE_VERSION-} && -n ${TTY-} &&
+      ( ${SHELLRC_TAHOE_PROMPT-} == 1 || ${SHELLRC_TAHOE_PROMPT-} == "$TTY" ) ]]; then
+  # Nested shells can reuse this tty. A different terminal must opt in itself.
+  export SHELLRC_TAHOE_PROMPT="$TTY"
+  _mactahoe_konsole_prompt_ink() {
+    emulate -L zsh
+    local source_color palette_color
+    # Frame, errors, language versions, branch, directory, prompt and cat.
+    # The last three are this user's green username, lavender clock and blue IP.
+    for source_color palette_color in \
+        250 8 244 8 196 red 226 yellow 69 blue 46 green 167 9 70 10 \
+        213 magenta 178 11 47 green 103 13 75 12; do
+      PROMPT=${PROMPT//"%F{$source_color}"/"%F{$palette_color}"}
+    done
+  }
+  autoload -Uz add-zsh-hook
+  add-zsh-hook precmd _mactahoe_konsole_prompt_ink
+fi
 
 ZSH
 )"

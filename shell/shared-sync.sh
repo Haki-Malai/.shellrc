@@ -28,7 +28,7 @@ target_root="${HOME:-}"
 while IFS= read -r -d '' src; do
   rel="${src#"$shared_root"/}"
   dest="$target_root/$rel"
-  dest_dir="$(dirname -- "$dest")"
+  dest_dir="${dest%/*}"
 
   if [ ! -d "$dest_dir" ]; then
     if ! mkdir -p "$dest_dir" 2>/dev/null; then

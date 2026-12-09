@@ -91,6 +91,10 @@
 - Manual verification:
   - Open Bash/Zsh with a delayed probe and confirm the prompt appears before the probe completes, without a status segment. After completion, press Enter and verify the result appears once, then disappears on subsequent prompts. Verify a completed result is reused after slow startup without another probe.
 
+### Zsh prompt fitting
+
+The prompt keeps higher-priority segments when space is limited. On each redraw it probes a tool version at most once and stops requesting lower-priority segments when they no longer fit. If only one or two columns remain, the standard npm CLI is skipped because its `[]-` delimiters cannot fit. Custom npm commands and prompt truncation escapes retain the normal version and width checks. Visible versions still reflect the active project and environment.
+
 ## 4) User-Facing Function Contracts
 
 ### `clip`
@@ -424,10 +428,15 @@
 
 ### Plasma 6 window tiling
 
-- A local KDE Plasma 6 interactive shell runs `python3 desktop/plasma6/setup.py auto`. A fresh install loads the script into the running KWin session so its shortcuts work immediately. An unchanged completed install and a paused profile do no desktop writes. Other desktops and SSH sessions skip setup.
+- A local KDE Plasma 6 interactive shell checks the window layout. After a successful, unchanged install check, subsequent shells verify checksums of the setup code, source profile, installed script and metadata, and saved state. A change or missing checksum falls back to `python3 desktop/plasma6/setup.py auto`. A fresh install loads the script into the running KWin session so its shortcuts work immediately. An unchanged completed install and a paused profile do no desktop writes. Other desktops and SSH sessions skip setup.
 - Setup installs a per-user KWin script under the XDG data directory, enables drag-to-edge snapping and maps the portable Vorssaint layout keys to KDE. The focused window uses its output's usable geometry. Ctrl+Alt+Shift+O places the window in the top-center sixth and Ctrl+Alt+Shift+L in the bottom-center sixth. Without Shift, O and L place a half-width, half-height window at the center of the same row. Restore walks back through recent placements per window.
 - Shortcut conflicts are recorded in the XDG state directory before removing the occupied chord. Other bindings on the same action, including multi-key sequences, keep their values. Interrupted installs can be retried.
 - `undo` disables the script, returns managed edge options and displaced chords when they have not been reassigned, and pauses future automatic installs. `apply` resumes setup. Successful setup is quiet. Errors and skipped restores identify the affected operation on stderr.
+
+### Personal Toshy and Konsole settings
+
+- On KDE, explicitly including `desktop/plasma6/toshy-layouts.py` from Toshy's `user_apps` slice registers the active Control+Alt KWin layout shortcuts for the local GUI and terminal keyboard mappings. Each placement calls KWin's registered action over the session bus. The include also adds the physical PC logo-key + Space alias for KRunner and Command+1 through Command+9 for Konsole tabs. See the [installation instructions](README.md#personal-shortcuts-on-a-fresh-mac-style-arch-installation) for the optional device override and service reload.
+- A Konsole profile with `SHELLRC_TAHOE_PROMPT=1` makes the Zsh prompt use its terminal palette. The marker becomes the current TTY so nested Zsh on that TTY retains the colors. Other tabs need their own profile marker.
 - Manual verification uses the shortcut table and Linux desktop check in the README. The automated suite exercises installation, rollback, undo and layout geometry without an active desktop.
 
 ## 7) Internal Loaded Helpers (No Stable User Output Contract)

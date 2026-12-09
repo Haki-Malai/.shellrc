@@ -7,7 +7,8 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
 
 ROOT = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location("setup", ROOT / "desktop/plasma6/setup.py")
@@ -140,6 +141,67 @@ class PlasmaSetup(unittest.TestCase):
         self.assertEqual(self.shortcuts[self.terminal], sorted([self.other, self.sequence]))
         setup.install(state, self.source, self.sequences)
         self.assertTrue(state["complete"])
+
+    def test_toshy_personal_layouts_follow_registered_shortcuts(self):
+        shortcut_config = setup.STATE / "kglobalshortcutsrc"
+        first_line = self.source.decode().splitlines()[0]
+        bindings = json.loads(first_line.removeprefix("const bindings = ").removesuffix(";"))
+        with shortcut_config.open("w") as config:
+            config.write("[kwin]\n")
+            for name, chord in bindings.items():
+                config.write(f"{setup.PREFIX}{name}={chord},none,Layout\n")
+            config.write("unrelated=Ctrl+Alt+Z,none,Other\n")
+            config.write("shellrc-layout-Unassigned=none,Ctrl+Alt+A,Disabled\n")
+
+        maps = {}
+        def register(name, mappings, when):
+            maps[name] = mappings, when
+
+        toshy = dict(DESKTOP_ENV="kde", C=str, keymap=register,
+                     cnfg=SimpleNamespace(screen_has_focus=True),
+                     ctx_ovl_macos_globals=True, ctx_app_is_remote=False, ctx_app_is_terminal=False,
+                     ctx_kbd_is_windows=True, ctx_kbd_is_apple=False, ctx_ovl_terminal_ergo=True,
+                     matchProps=lambda **kwargs: lambda ctx: ctx == "konsole")
+        dbus = Mock()
+        include = ROOT / "desktop/plasma6/toshy-layouts.py"
+        with patch.dict(os.environ, XDG_CONFIG_HOME=str(setup.STATE)), patch.dict(sys.modules, dbus=dbus):
+            exec(compile(include.read_bytes(), str(include), "exec"), toshy)
+        gui, gui_enabled = maps["Vorssaint window layouts (GUI)"]
+        terminal, terminal_enabled = maps["Vorssaint window layouts (terminals)"]
+        self.assertEqual(len(gui), len(bindings))
+        self.assertEqual(len(terminal), len(bindings))
+        self.assertTrue(gui_enabled(None))
+        self.assertFalse(terminal_enabled(None))
+        toshy["ctx_app_is_terminal"] = True
+        self.assertTrue(terminal_enabled(None))
+        self.assertFalse(gui_enabled(None))
+        toshy["ctx_app_is_remote"] = True
+        self.assertFalse(terminal_enabled(None))
+        self.assertFalse(maps["KRunner from the PC logo key"][1](None))
+        toshy["ctx_app_is_remote"] = False
+        self.assertTrue(maps["KRunner from the PC logo key"][1](None))
+        self.assertEqual(maps["KRunner from the PC logo key"][0], {"LAlt-Space": "Alt-Space"})
+        for chord, action in ((gui["LSuper-Alt-T"], "CenterHalf"),
+                              (gui["LSuper-Alt-Key_4"], "RightQuarter"),
+                              (terminal["LC-Alt-RC-Left"], "PreviousDisplay"),
+                              (terminal["LC-Alt-Shift-Enter"], "MarginMaximize")):
+            chord()
+            dbus.SessionBus.return_value.call_blocking.assert_called_with(
+                "org.kde.kglobalaccel", "/component/kwin", "org.kde.kglobalaccel.Component",
+                "invokeShortcut", "s", (setup.PREFIX + action,), timeout=1.0)
+        tabs, tabs_enabled = maps["User Konsole numbered tabs"]
+        self.assertEqual(tabs, {f"RC-{i}": f"Alt-{i}" for i in range(1, 10)})
+        self.assertTrue(tabs_enabled("konsole"))
+        self.assertFalse(tabs_enabled("other-app"))
+
+    def test_toshy_device_override_preserves_existing_choices(self):
+        source = (ROOT / "desktop/plasma6/toshy-keyboards.py").read_text()
+        devices = {"Other board": "Windows"}
+        exec(source, {"keyboards_UserCustom_dct": devices})
+        self.assertEqual(devices, {"Other board": "Windows", "Keychron  Keychron Link  Keyboard": "Apple"})
+        devices = {"KEYCHRON  KEYCHRON LINK  KEYBOARD": "Windows"}
+        exec(source, {"keyboards_UserCustom_dct": devices})
+        self.assertEqual(devices, {"KEYCHRON  KEYCHRON LINK  KEYBOARD": "Windows"})
 
 
 if __name__ == "__main__":

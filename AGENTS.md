@@ -7,6 +7,7 @@ This repository manages shared dotfiles and Bash/Zsh commands. These instruction
 - Edit this file only for `.shellrc` behavior and workflow. Common/global agent guidance belongs in [shared/.codex/AGENTS.md](shared/.codex/AGENTS.md) and its linked files, which shared-file sync installs under `$HOME/.codex/`.
 - An explicit user path wins; ask if the intended scope remains unclear after inspection. Do not edit the generated home copy when the shared source exists.
 - Follow system/developer instructions, explicit user instructions, this repository's guidance, then shared defaults. Ask only about conflicts unresolved by that precedence.
+- Keep personal bindings, device overrides and shell preferences here. When a desktop, keyboard or performance change also applies to a stock Mac-style installation, check the corresponding code in [the archinstall fork](https://github.com/Haki-Malai/archinstall). Use the sibling checkout at `../archinstall` when available. Port the general improvement and its regression check when the request covers both projects. Otherwise, hand off the affected file and a reproducible check.
 
 ## Before changing files
 

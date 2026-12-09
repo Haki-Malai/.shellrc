@@ -31,6 +31,7 @@ tests_suite_main() {
   run_test "env loads core modules" test_env_loads
   run_test "Vim shared files install and sync idempotently" test_vim_shared_sync
   run_test "Vorssaint profile sync and Plasma session detection" test_layout_sync
+  run_test "Plasma warm startup rechecks changed layout files" test_plasma_startup_cache
   if [ "$DOTS_OS" = mac ]; then
     run_test "Mac terminal profiles retain their faces at 14 pt" test_macos_font_size
   fi
@@ -95,6 +96,8 @@ tests_suite_main() {
   run_test "Colima worker is detached without disowning other jobs" test_colima_worker_detached
   run_test "Colima prompt preserves hooks and exit status" test_colima_prompt_hooks
   run_test "prompt includes cat" test_prompt_contains_cat
+  run_test "MacTahoe prompt colors require an opted-in Konsole terminal" test_konsole_prompt_palette
+  run_test "Zsh fits prompt segments without repeating version probes" test_zsh_prompt_fits_versions
   run_test "prompt colors derive from username hash" test_prompt_username_hash_colors
 
   printf '%s: %d run, %d failed\n' "${tests__shell:-unknown}" "$tests__run" "$tests__fail"
@@ -165,6 +168,74 @@ test_layout_sync() (
   SSH_CONNECTION=test
   . "$DOTS_ROOT/shell/rc/90-os-linux.sh"
   [ "$called" = 1 ]
+)
+
+test_plasma_startup_cache() (
+  command -v sha256sum >/dev/null 2>&1 || return 0
+  local tmp module state pkg called=0 fail=0
+  tmp=$(make_tmp_dir) || return 1
+  trap 'rm -rf "$tmp"' EXIT
+  module="$DOTS_ROOT/shell/rc/90-os-linux.sh"
+  export DOTS_ROOT="$tmp/repo" XDG_STATE_HOME="$tmp/state" XDG_DATA_HOME="$tmp/data"
+  export XDG_CURRENT_DESKTOP=KDE KDE_SESSION_VERSION=6 SSH_CONNECTION=""
+  state="$XDG_STATE_HOME/shellrc-window-layout"
+  pkg="$XDG_DATA_HOME/kwin/scripts/shellrc-window-layout"
+  mkdir -p "$DOTS_ROOT/desktop/plasma6" "$DOTS_ROOT/shared/.config/vorssaint" "$state" "$pkg/contents/code" || return 1
+  touch "$DOTS_ROOT/desktop/plasma6/setup.py" "$DOTS_ROOT/desktop/plasma6/layout.js" "$DOTS_ROOT/desktop/plasma6/metadata.json" \
+    "$DOTS_ROOT/shared/.config/vorssaint/settings.plist" "$state/state.json" "$pkg/metadata.json" || return 1
+  printf 'a' > "$pkg/contents/code/main.js"
+  python3() { called=$((called + 1)); return "$fail"; }
+  . "$module"
+  . "$module"
+  [ "$called" = 1 ] || return 1
+  touch -r "$pkg/contents/code/main.js" "$tmp/mtime"
+  printf 'b' > "$pkg/contents/code/main.js"
+  touch -r "$tmp/mtime" "$pkg/contents/code/main.js"
+  fail=1
+  . "$module"
+  . "$module"
+  [ "$called" = 3 ] || return 1
+  fail=0
+  . "$module"
+  . "$module"
+  [ "$called" = 4 ] || return 1
+  printf 'new profile' > "$DOTS_ROOT/shared/.config/vorssaint/settings.plist"
+  . "$module"
+  [ "$called" = 5 ] || return 1
+  rm "$pkg/contents/code/main.js"
+  . "$module"
+  . "$module"
+  [ "$called" = 7 ]
+)
+
+test_konsole_prompt_palette() (
+  local module="$DOTS_ROOT/shell/rc/50-prompt.sh"
+  if [ -n "${BASH_VERSION-}" ]; then
+    KONSOLE_VERSION=1 SHELLRC_TAHOE_PROMPT=1 . "$module"
+    ! type _mactahoe_konsole_prompt_ink >/dev/null 2>&1
+    return
+  fi
+
+  local test_case marker konsole expected
+  for test_case in marked same_tty another_tty no_konsole unmarked; do
+    konsole=1 expected=10
+    case "$test_case" in
+      marked) marker=1 ;;
+      same_tty) marker=/dev/pts/1 ;;
+      another_tty) marker=/dev/pts/2; expected=70 ;;
+      no_konsole) marker=1; konsole=""; expected=70 ;;
+      unmarked) marker=""; expected=70 ;;
+    esac
+    KONSOLE_VERSION="$konsole" SHELLRC_TAHOE_PROMPT="$marker" zsh -fc '
+      TTY=/dev/pts/1
+      . "$1"
+      trap _shellrc_colima_cleanup EXIT
+      PROMPT="%F{70}%~%f"
+      for hook in $precmd_functions; do "$hook"; done
+      [[ $PROMPT == "%F{${2}}%~%f" ]] || exit 1
+      [[ $2 != 10 || $SHELLRC_TAHOE_PROMPT == $TTY ]]
+    ' zsh "$module" "$expected" || return 1
+  done
 )
 
 test_env_loads() {
@@ -2132,6 +2203,103 @@ test_prompt_contains_cat() {
     case "$PROMPT" in *"🐈"*) :;; *) return 1;; esac
   fi
 }
+
+# Check width priority and that a changed tool selection appears on the next prompt.
+test_zsh_prompt_fits_versions() (
+  [ -n "${ZSH_VERSION-}" ] || return 0
+  local tmp full expected py='[%F{226}3.11%f]-' node='[%F{46}v20.0%f]-'
+  local npm='[%F{167}10.2%f]-' ip='[%F{99}192.0.2.1%f]-'
+  local npm_version=10.2 spare used source_kind
+  tmp=$(mktemp -d) || return 1
+  trap 'rm -rf -- "$tmp"' EXIT
+  cd -- "$tmp" || return 1
+  touch app.py app.js
+  unset _PY_VERSION_CACHE _NODE_VERSION_CACHE _NPM_VERSION_CACHE _SHELLRC_COLIMA_FIRST_PROMPT
+  _SHELLRC_PROMPT_COLOR_CODES='77 88 99'
+  _git_branch() { printf '%s\n' main; }
+  _shellrc_lan_ip() { printf '%s\n' "${_SHELLRC_LAN_IP_CACHE:-192.0.2.1}"; }
+  python3() { printf 'py\n' >>calls; printf 'Python %s\n' "$(<selected-python)"; }
+  node() { printf 'node\n' >>calls; printf 'v20.0\n'; }
+  npm() { printf 'npm\n' >>calls; printf '%s\n' "$npm_version"; }
+  printf '3.11\n' >selected-python
+  PROMPT_MAX=1000
+  _build_prompt 0
+  full=${PROMPT%%$'\n'*}
+  case "$full" in *"$ip"*"$py$node$npm"*) :;; *) return 1;; esac
+  [ "$(cat calls)" = "$(printf 'py\nnode\nnpm')" ] || return 1
+
+  # Exactly enough room for Python alone. Neither lower-priority tool should run.
+  expected=${full/"$ip"/}
+  expected=${expected/"$node$npm"/}
+  PROMPT_MAX=$(__visible_len "$expected")
+  : >calls
+  _build_prompt 0
+  [ "${PROMPT%%$'\n'*}" = "$expected" ] && [ "$(cat calls)" = py ] || return 1
+
+  # Model the standard npm entry point with a probe-recording interpreter.
+  unset -f npm
+  mkdir -p npm/bin bin shims
+  printf '%s\n' '#!/usr/bin/env node' "require('../lib/cli.js')(process)" >npm/bin/npm-cli.js
+  printf '%s\n' '#!/bin/sh' 'echo npm >>calls' 'printf "%s\n" "$npm_version"' >bin/node
+  chmod +x npm/bin/npm-cli.js bin/node
+  ln -s ../npm/bin/npm-cli.js bin/npm
+  export PATH="$PWD/bin:$PATH" npm_version
+  expected=${full/"$ip"/}
+  expected=${expected/"$npm"/}
+  used=$(__visible_len "$expected")
+  for spare in 1 2; do
+    PROMPT_MAX=$((used + spare))
+    : >calls
+    _build_prompt 0
+    [ "${PROMPT%%$'\n'*}" = "$expected" ] && [ "$(cat calls)" = "$(printf 'py\nnode')" ] || return 1
+  done
+
+  # Exactly three spare columns can hold a nonempty value made of prompt escapes.
+  npm_version='%B%b'
+  npm="[%F{167}${npm_version}%f]-"
+  PROMPT_MAX=$((used + 3))
+  : >calls
+  _build_prompt 0
+  case "$PROMPT" in *"$node$npm"*) :;; *) return 1;; esac
+  [ "$(cat calls)" = "$(printf 'py\nnode\nnpm')" ] || return 1
+
+  # A custom npm or an existing cached value can truncate the rest of the prompt.
+  npm_version='%1<.<abc'
+  PROMPT_MAX=$((used + 2))
+  for source_kind in function shim cache; do
+    case $source_kind in
+      function) npm() { printf '%s\n' "$npm_version"; } ;;
+      shim) unset -f npm; ln -s ../bin/node shims/npm; PATH="$PWD/shims:$PATH" ;;
+      cache) PATH=${PATH#*:}; _NPM_VERSION_CACHE=$npm_version ;;
+    esac
+    _build_prompt 0
+    case "$PROMPT" in *"[%F{167}${npm_version}%f]-"*) :;; *) return 1;; esac
+  done
+  unset _NPM_VERSION_CACHE
+
+  # Without JS the lower-priority IP is considered, even if it supplies escapes.
+  mv app.js app.txt
+  _SHELLRC_LAN_IP_CACHE=$npm_version
+  PROMPT_MAX=$(( $(__visible_len "${expected/"$node"/}") + 2 ))
+  _build_prompt 0
+  case "$PROMPT" in *"[%F{99}${npm_version}%f]-"*) :;; *) return 1;; esac
+  unset _SHELLRC_LAN_IP_CACHE
+  mv app.txt app.js
+
+  # Truncation in a branch name can make the ordinary version fit.
+  npm_version=10.2
+  _git_branch() { printf '%s\n' '%5<*<FOO'; }
+  expected=${expected/main/'%5<*<FOO'}
+  PROMPT_MAX=$(( $(__visible_len "$expected") + 1 ))
+  _build_prompt 0
+  case "$PROMPT" in *"$node"'[%F{167}10.2%f]-'*) :;; *) return 1;; esac
+
+  # Selection can change in place without a cd or PATH change.
+  PROMPT_MAX=1000
+  printf '3.13\n' >selected-python
+  _build_prompt 0
+  case "$PROMPT" in *'[%F{226}3.13%f]-'*) :;; *) return 1;; esac
+)
 
 test_prompt_username_hash_colors() {
   local username hash hash_prefix expected colors user_color rest time_color ip_color prompt

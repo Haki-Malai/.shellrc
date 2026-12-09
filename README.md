@@ -158,6 +158,47 @@ and chord are still available, and pauses automatic setup. Resume with
 `python3 desktop/plasma6/setup.py apply`. The recovery record is in
 `${XDG_STATE_HOME:-~/.local/state}/shellrc-window-layout/`.
 
+### Personal shortcuts on a fresh Mac-style Arch installation
+
+The [archinstall fork](https://github.com/Haki-Malai/archinstall) provides the
+Mac-style desktop and Toshy keyboard setup. To add this account's personal
+shortcuts, clone this repository into `~/.shellrc`, load `shell/rc/init.sh`
+from your interactive shell, and apply the layout in the signed-in Plasma session.
+
+```bash
+python3 ~/.shellrc/desktop/plasma6/setup.py apply
+```
+
+In `~/.config/toshy/toshy_config.py`, add this line **inside the `user_apps`
+slice**, after existing customizations. Adjust the path if you cloned elsewhere.
+It registers the Control+Option placements for GUI apps and terminals, the PC
+logo-key + Space alias for KRunner, and Command+1 through Command+9 in Konsole.
+If you already have the personal keymaps inline, replace just those definitions
+with the include. Keep any unrelated keymaps and overrides.
+
+```python
+include(os.path.expanduser("~/.shellrc/desktop/plasma6/toshy-layouts.py"))
+```
+
+For the Keychron Link receiver, put this line **inside the `kbtype_override`
+slice**, after the `keyboards_UserCustom_dct` definition. Skip it on other devices.
+
+```python
+include(os.path.expanduser("~/.shellrc/desktop/plasma6/toshy-keyboards.py"))
+```
+
+Run `systemctl --user restart toshy-config.service` after applying the layout
+and saving the slices. Toshy reads the registered KWin shortcuts at startup.
+Repeat the restart after changing those shortcuts. To disable the overlay,
+remove the two include lines you added, restart Toshy, and run the
+layout undo command above if you also want to restore the previous KWin bindings.
+
+To opt a Konsole profile into this account's Zsh prompt colors, edit its
+**General → Environment** settings and add `SHELLRC_TAHOE_PROMPT=1` alongside
+the existing variables. Open a new tab using that profile. Nested Zsh sessions
+on the same terminal keep the palette. Remove the variable to disable it in
+new tabs.
+
 **Linux desktop check.** With a resizable window focused, try each sixth, center
 half, maximize with a margin, then Restore. Drag the title bar to an edge to
 check snapping. On two displays, try previous and next display and repeat a side
