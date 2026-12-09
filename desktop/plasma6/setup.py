@@ -186,7 +186,8 @@ def undo(state, pause=True):
 
 def install(state, source, sequences):
     metadata = (SOURCE / "metadata.json").read_bytes()
-    files = {PACKAGE / "metadata.json": metadata, PACKAGE / "contents/code/main.js": source}
+    entrypoint = PACKAGE / "contents/code/main.js"
+    files = {PACKAGE / "metadata.json": metadata, entrypoint: source}
     identical = all(path.is_file() and path.read_bytes() == data for path, data in files.items())
     if identical and state.get("complete"):
         return
@@ -212,6 +213,9 @@ def install(state, source, sequences):
             displace(state, key, name)
         write_config("Plugins", PLUGIN + "Enabled", "true")
         call(KWIN, "reconfigure")
+        # A running KWin may not discover a newly installed package on reconfigure.
+        if not call(SCRIPTING, "isScriptLoaded", "s", PLUGIN):
+            call(SCRIPTING, "loadScript", "ss", entrypoint, PLUGIN)
         call(SCRIPTING, "start")
         for _ in range(50):
             actions = call(ACCEL, "allActionsForComponent", "as", 4, "kwin", "", "", "")

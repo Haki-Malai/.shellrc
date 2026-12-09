@@ -42,8 +42,15 @@ class PlasmaSetup(unittest.TestCase):
             self.assertIn("--expect-reply=no", cmd)
         result = None
         if service == "org.kde.KWin":
-            if method == "start":
+            if method == "loadScript":
+                entrypoint = setup.PACKAGE / "contents/code/main.js"
+                self.assertEqual(args, ["ss", str(entrypoint), setup.PLUGIN])
+                self.assertEqual(entrypoint.read_bytes(), self.source)
+                self.assertFalse(self.loaded)
                 self.loaded = True
+                result = 0
+            elif method == "start":
+                self.assertTrue(self.loaded, "KWin can only start a loaded script")
                 for name, key in self.sequences.items():
                     self.shortcuts["kwin", setup.PREFIX + name] = [[key, 0, 0, 0]]
             elif method == "isScriptLoaded":

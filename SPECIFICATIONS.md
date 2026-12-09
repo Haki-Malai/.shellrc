@@ -424,7 +424,7 @@
 
 ### Plasma 6 window tiling
 
-- A local KDE Plasma 6 interactive shell runs `python3 desktop/plasma6/setup.py auto`. An unchanged completed install and a paused profile do no desktop writes. Other desktops and SSH sessions skip setup.
+- A local KDE Plasma 6 interactive shell runs `python3 desktop/plasma6/setup.py auto`. A fresh install loads the script into the running KWin session so its shortcuts work immediately. An unchanged completed install and a paused profile do no desktop writes. Other desktops and SSH sessions skip setup.
 - Setup installs a per-user KWin script under the XDG data directory, enables drag-to-edge snapping and maps the portable Vorssaint layout keys to KDE. The focused window uses its output's usable geometry. Ctrl+Alt+Shift+O places the window in the top-center sixth and Ctrl+Alt+Shift+L in the bottom-center sixth. Without Shift, O and L place a half-width, half-height window at the center of the same row. Restore walks back through recent placements per window.
 - Shortcut conflicts are recorded in the XDG state directory before removing the occupied chord. Other bindings on the same action, including multi-key sequences, keep their values. Interrupted installs can be retried.
 - `undo` disables the script, returns managed edge options and displaced chords when they have not been reassigned, and pauses future automatic installs. `apply` resumes setup. Successful setup is quiet. Errors and skipped restores identify the affected operation on stderr.
