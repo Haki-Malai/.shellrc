@@ -101,6 +101,70 @@ Quick reference (press `Esc` to return to normal mode first):
 | `:q` then Enter | Quit; Vim warns if changes have not been saved |
 | `:wq` then Enter | Save and quit |
 
+## 14 pt text on macOS
+
+Run this from the repository root to set the macOS 26 default reading size and
+the text size in every local Apple Terminal and iTerm2 profile. It uses the
+Swift command-line tools and runs on demand.
+
+```sh
+desktop/macos/font-size.swift
+desktop/macos/font-size.swift --check
+```
+
+`--check` reads the saved settings and exits successfully when they match.
+The macOS reading preference applies to apps that follow the system text size.
+Terminal profiles keep their font faces. An already-open session can keep its
+previous size until the next normal launch.
+
+## Window tiling on macOS and KDE Plasma 6
+
+The shared Vorssaint profile contains the portable preferences exported from the Mac.
+Shell startup installs it at `~/.config/vorssaint/settings.plist`. Vorssaint reads
+it on its next launch. To save later changes, run these from the repository root
+after changing the settings in the app and before relaunching it. Review the
+export for private snippets or local paths before sharing it.
+
+```bash
+/Applications/Vorssaint.app/Contents/MacOS/Vorssaint --export-settings shared/.config/vorssaint/settings.plist
+git diff -- shared/.config/vorssaint/settings.plist
+shell/shared-sync.sh
+```
+
+On Plasma 6, open a local terminal that loads this repo. The Linux shell setup
+installs the KWin script for the current user, enables native edge snapping and
+registers the shortcuts from the same plist. It needs Python 3.9+, systemd's
+`busctl`, and KDE's `kreadconfig6` and `kwriteconfig6`. A matching shortcut
+takes priority over its previous owner. Other shortcuts for that action survive.
+For example, Ctrl+Alt+T now tiles the window into the center half.
+
+| Placement | Mac | Plasma |
+| --- | --- | --- |
+| Top row of sixths, left to right | ⌃⌥⇧U, ⌃⌥⇧O, ⌃⌥⇧I | Ctrl+Alt+Shift+U, Ctrl+Alt+Shift+O, Ctrl+Alt+Shift+I |
+| Bottom row of sixths, left to right | ⌃⌥⇧J, ⌃⌥⇧L, ⌃⌥⇧K | Ctrl+Alt+Shift+J, Ctrl+Alt+Shift+L, Ctrl+Alt+Shift+K |
+| Top-center / bottom-center, half width × half height | ⌃⌥O / ⌃⌥L | Ctrl+Alt+O / Ctrl+Alt+L |
+| Center half / center two thirds / right quarter | ⌃⌥T / R / 4 | Ctrl+Alt with T / R / 4 |
+| Maximize / maximize with margin | ⌃⌥Return / ⌃⌥⇧Return | Ctrl+Alt+Return / Ctrl+Alt+Shift+Return |
+| Restore the previous placement | ⌃⌥Delete | Ctrl+Alt+Backspace |
+| Previous / next display | ⌃⌥⌘← / → | Ctrl+Alt+Meta with ← / → |
+
+On macOS, Vorssaint’s Command Bar runs the two custom half-width row placements.
+Shell startup builds their native Accessibility helper with the Xcode Command Line Tools.
+Hold Shift with either shortcut to use the narrower one-third-width tile.
+
+To undo on Plasma, run `python3 desktop/plasma6/setup.py undo` from the repo.
+This disables the script, restores displaced shortcuts where the original action
+and chord are still available, and pauses automatic setup. Resume with
+`python3 desktop/plasma6/setup.py apply`. The recovery record is in
+`${XDG_STATE_HOME:-~/.local/state}/shellrc-window-layout/`.
+
+**Linux desktop check.** With a resizable window focused, try each sixth, center
+half, maximize with a margin, then Restore. Drag the title bar to an edge to
+check snapping. On two displays, try previous and next display and repeat a side
+half toward the neighboring display. Open a second terminal and confirm that
+the shortcuts still work. In System Settings → Keyboard → Shortcuts, search for
+“Window layout” to inspect the registered actions.
+
 ## Tests
 
 Run the cross-shell test suite (bash + zsh):

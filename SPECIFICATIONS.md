@@ -395,6 +395,7 @@
 - Expected behavior:
   - Copy files from `shared/` to `$HOME`, preserving relative paths.
   - Includes the managed Vim configuration and bundled theme files; skips identical files, replaces differing managed copies, and preserves unrelated destination files.
+  - Installs the portable Vorssaint profile at `$HOME/.config/vorssaint/settings.plist` for the next normal app launch.
   - Installs the shared `agent-md-refactor` skill from `shared/.agents/skills/agent-md-refactor/` into `$HOME/.agents/skills/agent-md-refactor/`. Its upstream revision and license are included; the skill loads on demand rather than being embedded in the shared `AGENTS.md`.
   - Installs `shared/.codex/AGENTS.md` and `shared/.codex/instructions/*.md` together under `$HOME/.codex/`. The root guide routes agents to task-specific instructions; relative links resolve from the containing guide's directory in both source and installed copies.
   - Installs `shared/.claude/CLAUDE.md` at `$HOME/.claude/CLAUDE.md` so Claude Code imports the same global guide. The repository-root `CLAUDE.md` imports this repository's `AGENTS.md`.
@@ -410,6 +411,24 @@
   - Writes/updates files under `$HOME`.
 - Manual verification:
   - `shell/shared-sync.sh --quiet`
+
+### macOS reading and terminal text size
+
+- On macOS 26, `desktop/macos/font-size.swift` sets the current user's 14 pt reading preset and preserves individual app overrides. It resizes every saved Apple Terminal profile and both the normal and non-ASCII fonts in each locally stored iTerm2 profile.
+- The command validates profile formats before writing and only saves preferences that differ. An iTerm2 custom preferences location raises an error because it takes precedence over the local profile store.
+- Manual verification uses `desktop/macos/font-size.swift --check`. It reports the target and profile counts, exits 0 when the preferences match, and exits 1 on differences or errors. Both commands run entirely from the terminal.
+
+### macOS centered row shortcuts
+
+- When Vorssaint is installed, macOS shell initialization builds the two Command Bar script entry points from the same native helper. An up-to-date installation skips the build. Ctrl+Option+O and Ctrl+Option+L use the centered half-width portion of the top and bottom rows on the focused window’s display. Shift selects the built-in center sixths.
+
+### Plasma 6 window tiling
+
+- A local KDE Plasma 6 interactive shell runs `python3 desktop/plasma6/setup.py auto`. An unchanged completed install and a paused profile do no desktop writes. Other desktops and SSH sessions skip setup.
+- Setup installs a per-user KWin script under the XDG data directory, enables drag-to-edge snapping and maps the portable Vorssaint layout keys to KDE. The focused window uses its output's usable geometry. Ctrl+Alt+Shift+O places the window in the top-center sixth and Ctrl+Alt+Shift+L in the bottom-center sixth. Without Shift, O and L place a half-width, half-height window at the center of the same row. Restore walks back through recent placements per window.
+- Shortcut conflicts are recorded in the XDG state directory before removing the occupied chord. Other bindings on the same action, including multi-key sequences, keep their values. Interrupted installs can be retried.
+- `undo` disables the script, returns managed edge options and displaced chords when they have not been reassigned, and pauses future automatic installs. `apply` resumes setup. Successful setup is quiet. Errors and skipped restores identify the affected operation on stderr.
+- Manual verification uses the shortcut table and Linux desktop check in the README. The automated suite exercises installation, rollback, undo and layout geometry without an active desktop.
 
 ## 7) Internal Loaded Helpers (No Stable User Output Contract)
 The following are implementation helpers, not direct user contracts:

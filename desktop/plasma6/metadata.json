@@ -1,0 +1,11 @@
+{
+  "KPackageStructure": "KWin/Script",
+  "KPlugin": {
+    "Id": "shellrc-window-layout",
+    "Name": "Shellrc Window Layout",
+    "Description": "Tile the active window with the shortcuts in your Vorssaint profile",
+    "Version": "1.0"
+  },
+  "X-Plasma-API": "javascript",
+  "X-Plasma-MainScript": "code/main.js"
+}

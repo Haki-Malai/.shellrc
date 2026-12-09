@@ -30,6 +30,19 @@ tests_suite_main() {
 
   run_test "env loads core modules" test_env_loads
   run_test "Vim shared files install and sync idempotently" test_vim_shared_sync
+  run_test "Vorssaint profile sync and Plasma session detection" test_layout_sync
+  if [ "$DOTS_OS" = mac ]; then
+    run_test "Mac terminal profiles retain their faces at 14 pt" test_macos_font_size
+  fi
+  if [ "$DOTS_OS" = mac ] && [ -d /Applications/Vorssaint.app ]; then
+    run_test "Mac centered row helpers install once" test_center_row_install
+  fi
+  run_test "Plasma shortcut installation, conflict recovery and undo" python3 -B "$DOTS_ROOT/tests/plasma-setup.py"
+  if command -v node >/dev/null 2>&1; then
+    run_test "KWin placement on single and offset displays" python3 -B "$DOTS_ROOT/tests/plasma-setup.py" --geometry
+  else
+    printf '  skip KWin geometry fixtures (node not installed)\n'
+  fi
   if command -v vim >/dev/null 2>&1; then
     run_test "Vim defaults and Gruvbox load across color modes" test_vim_configuration
   else
@@ -113,6 +126,46 @@ reset_clip_capture() {
 clip_contents() {
   cat -- "${SHELLRC_TEST_CLIP_OUTPUT:?}"
 }
+
+test_macos_font_size() (
+  {
+    sed '1d' "$DOTS_ROOT/desktop/macos/font-size.swift"
+    cat "$DOTS_ROOT/tests/font-size.swift"
+  } | /usr/bin/swift -D FONT_SIZE_FIXTURE -
+)
+
+test_center_row_install() (
+  local dest="$HOME/.local/share/shellrc-window-layout"
+  [ -x "$dest/top-center" ] && [ "$dest/top-center" -ef "$dest/bottom-center" ] || return 1
+  local original
+  original="$(ls -i "$dest/top-center")" || return 1
+  sh "$DOTS_ROOT/desktop/macos/install-center-rows.sh" || return 1
+  [ "$original" = "$(ls -i "$dest/top-center")" ]
+)
+
+test_layout_sync() (
+  local rel=".config/vorssaint/settings.plist"
+  cmp -s "$DOTS_ROOT/shared/$rel" "$HOME/$rel" || return 1
+  touch -t 200001010000 "$HOME/$rel" || return 1
+  "$DOTS_ROOT/shell/shared-sync.sh" --quiet || return 1
+  [ "$HOME/$rel" -ot "$DOTS_ROOT/shared/$rel" ] || return 1
+  XDG_CURRENT_DESKTOP=GNOME KDE_SESSION_VERSION=6 python3 "$DOTS_ROOT/desktop/plasma6/setup.py" auto || return 1
+  [ ! -e "$HOME/.local/state/shellrc-window-layout" ] || return 1
+  local called=0
+  python3() {
+    [ "$1" = "$DOTS_ROOT/desktop/plasma6/setup.py" ] && [ "$2" = auto ] || return 1
+    called=$((called + 1))
+  }
+  export KDE_SESSION_VERSION=6 XDG_CURRENT_DESKTOP=GNOME SSH_CONNECTION=""
+  . "$DOTS_ROOT/shell/rc/90-os-linux.sh"
+  [ "$called" = 0 ] || return 1
+  XDG_CURRENT_DESKTOP=KDE
+  . "$DOTS_ROOT/shell/rc/90-os-linux.sh"
+  [ "$called" = 1 ] || return 1
+  SSH_CONNECTION=test
+  . "$DOTS_ROOT/shell/rc/90-os-linux.sh"
+  [ "$called" = 1 ]
+)
 
 test_env_loads() {
   [ -n "${DOTS_ROOT-}" ] || return 1
