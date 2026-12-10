@@ -1946,6 +1946,7 @@ test_colima_prompt_sync_races() (
   export SHELLRC_COLIMA_TEST_LOG="$tmp/calls" SHELLRC_COLIMA_TEST_DELAY=0.2
   unset _SHELLRC_COLIMA_CACHE _SHELLRC_COLIMA_PID
   _shellrc_colima_update
+  mkdir -p "$tmp/other storage/default"
   COLIMA_HOME="$tmp/other storage"
   _shellrc_colima_update --sync
   [ "$_SHELLRC_COLIMA_COLOR" = 46 ] || return 1
@@ -1995,7 +1996,7 @@ test_colima_prompt_initial_check() (
   trap '_shellrc_colima_cleanup; rm -rf "$tmp"' EXIT
   tests__colima_fixture "$tmp" || return 1
   export PATH="$tmp/bin:$PATH" COLIMA_HOME="$tmp/storage" COLIMA_PROFILE=other
-  export SHELLRC_COLIMA_TEST_LOG="$tmp/calls" SHELLRC_COLIMA_TEST_DELAY=1
+  export SHELLRC_COLIMA_TEST_LOG="$tmp/calls" SHELLRC_COLIMA_TEST_DELAY=0.4
   unset _SHELLRC_COLIMA_CACHE _SHELLRC_COLIMA_PID
   for expected in 46 196; do
     : >"$tmp/calls"
@@ -2016,10 +2017,15 @@ test_colima_prompt_initial_check() (
     if [ -n "${ZSH_VERSION-}" ]; then _build_prompt 0; else _shellrc_colima_prompt_tick; fi
     [ "$_SHELLRC_COLIMA_COLOR" = "$expected" ] && [ "${_SHELLRC_COLIMA_VISIBLE-}" = '●' ] || return 1
     [ -z "${_SHELLRC_COLIMA_FIRST_PROMPT-}" ] || return 1
-    [ "$(wc -l <"$tmp/calls" | tr -d ' ')" -eq 1 ] || return 1
+    _SHELLRC_COLIMA_LAST=$SECONDS
     _shellrc_colima_update --prompt
-    tests__colima_segment_hidden || return 1
-    [ "$(wc -l <"$tmp/calls" | tr -d ' ')" -eq 1 ] || return 1
+    if [ "$expected" = 196 ]; then
+      [ "$_SHELLRC_COLIMA_VISIBLE" = '●' ] && [ "$_SHELLRC_COLIMA_COLOR" = 196 ] || return 1
+      ! command grep -q /containers/json "$tmp/calls" || return 1
+    else
+      tests__colima_segment_hidden || return 1
+      [ "$(wc -l <"$tmp/calls" | tr -d ' ')" -eq 2 ] || return 1
+    fi
     _shellrc_colima_cleanup
   done
   unset SHELLRC_COLIMA_TEST_CURL SHELLRC_COLIMA_TEST_DELAY
@@ -2069,6 +2075,29 @@ test_colima_prompt_states() (
   _shellrc_colima_update
   [ "$_SHELLRC_COLIMA_COLOR" = 196 ] || return 1
 
+  # Recover, then detect a broken service forward despite a successful Docker ping.
+  unset SHELLRC_COLIMA_TEST_BODY
+  _SHELLRC_COLIMA_LAST=-5
+  _shellrc_colima_update --prompt
+  tests__colima_wait || return 1
+  _shellrc_colima_update --prompt
+  [ "$_SHELLRC_COLIMA_COLOR" = 46 ] || return 1
+  export SHELLRC_COLIMA_TEST_CONTAINERS='[{"Ports":[{"Type":"tcp","PrivatePort":4566,"PublicPort":14566}]}]'
+  _SHELLRC_COLIMA_LAST=-5
+  _shellrc_colima_update --prompt
+  tests__colima_wait || return 1
+  _shellrc_colima_update --prompt
+  [ "$_SHELLRC_COLIMA_COLOR" = 196 ] && [ "$_SHELLRC_COLIMA_VISIBLE" = '●' ] || return 1
+  [ "$(command grep -c '14566/_localstack/health' "$tmp/calls")" -eq 1 ] || return 1
+  unset SHELLRC_COLIMA_TEST_CONTAINERS
+  printf '%s unavailable\n' "$((SECONDS - 5))" >"$_SHELLRC_COLIMA_CACHE/result.$_SHELLRC_COLIMA_GENERATION"
+  _SHELLRC_COLIMA_LAST=-5
+  _shellrc_colima_update --prompt
+  [ "$_SHELLRC_COLIMA_VISIBLE" = '●' ] || return 1
+  tests__colima_wait || return 1
+  _shellrc_colima_update --prompt
+  [ "$_SHELLRC_COLIMA_COLOR" = 46 ] && [ -z "${_SHELLRC_COLIMA_VISIBLE-}" ] || return 1
+
   # A missing curl is unknown rather than a claim about Docker health.
   local original_path="$PATH"
   /bin/rm "$tmp/bin/curl"
@@ -2081,6 +2110,12 @@ test_colima_prompt_states() (
   [ "$_SHELLRC_COLIMA_ICON" = '?' ] || return 1
   [ -z "${_SHELLRC_COLIMA_VISIBLE-}" ] || return 1
   tests__colima_segment_hidden || return 1
+
+  # Missing storage fails before any Docker request.
+  : >"$tmp/calls"
+  COLIMA_HOME="$tmp/missing"
+  _shellrc_colima_update --sync
+  [ "$_SHELLRC_COLIMA_COLOR" = 196 ] && [ ! -s "$tmp/calls" ] || return 1
 )
 
 tests__colima_segment_hidden() {
@@ -2101,7 +2136,7 @@ test_colima_prompt_cache() (
   trap '_shellrc_colima_cleanup; rm -rf "$tmp"' EXIT
   tests__colima_fixture "$tmp" || return 1
   export PATH="$tmp/bin:$PATH" COLIMA_HOME="$tmp/storage"
-  export SHELLRC_COLIMA_TEST_LOG="$tmp/calls" SHELLRC_COLIMA_TEST_DELAY=1
+  export SHELLRC_COLIMA_TEST_LOG="$tmp/calls" SHELLRC_COLIMA_TEST_DELAY=0.4
   unset _SHELLRC_COLIMA_CACHE _SHELLRC_COLIMA_PID _SHELLRC_COLIMA_FIRST_PROMPT
   _shellrc_colima_update
   first_pid="$_SHELLRC_COLIMA_PID"
@@ -2112,6 +2147,7 @@ test_colima_prompt_cache() (
   [ "$_SHELLRC_COLIMA_PID" = "$first_pid" ] || return 1
   [ ! -f "$first_cache/result.$_SHELLRC_COLIMA_GENERATION" ] || return 1
   # Changing storage while a worker is running must discard its eventual result.
+  mkdir -p "$tmp/other storage/default"
   COLIMA_HOME="$tmp/other storage"
   _shellrc_colima_update
   [ "$_SHELLRC_COLIMA_PID" = "$first_pid" ] && [ "$_SHELLRC_COLIMA_ICON" = '?' ] || return 1
@@ -2123,9 +2159,9 @@ test_colima_prompt_cache() (
   tests__colima_wait || return 1
   _shellrc_colima_update
   [ "$_SHELLRC_COLIMA_COLOR" = 46 ] || return 1
-  [ "$(wc -l <"$tmp/calls" | tr -d ' ')" -eq 2 ] || return 1
+  [ "$(wc -l <"$tmp/calls" | tr -d ' ')" -eq 4 ] || return 1
   _shellrc_colima_update
-  [ "$(wc -l <"$tmp/calls" | tr -d ' ')" -eq 2 ] || return 1
+  [ "$(wc -l <"$tmp/calls" | tr -d ' ')" -eq 4 ] || return 1
   printf '%s healthy\n' "$((SECONDS - 5))" >"$first_cache/result.$_SHELLRC_COLIMA_GENERATION"
   _SHELLRC_COLIMA_LAST=$((SECONDS - 5))
   _shellrc_colima_update
@@ -2133,7 +2169,7 @@ test_colima_prompt_cache() (
   [ -z "${_SHELLRC_COLIMA_VISIBLE-}" ] || return 1
   tests__colima_segment_hidden || return 1
   tests__colima_wait || return 1
-  [ "$(wc -l <"$tmp/calls" | tr -d ' ')" -eq 3 ] || return 1
+  [ "$(wc -l <"$tmp/calls" | tr -d ' ')" -eq 6 ] || return 1
   _shellrc_colima_cleanup
   [ ! -d "$first_cache" ] || return 1
 )

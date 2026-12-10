@@ -77,19 +77,17 @@
 ### Colima Docker health icon
 - Expected behavior:
   - Bash and Zsh launch a detached background Docker check during initialization. Startup and prompt rendering never wait for the probe.
-  - The status segment stays hidden while the result is pending. The first prompt rendered after completion displays the icon immediately after the username; all subsequent prompts hide the segment, brackets, and separator. An already displayed prompt is not redrawn when the check finishes.
-  - Green `●` means Docker answered `GET /_ping` successfully with body `OK`. Red `●` means unavailable (including missing storage/socket, failed HTTP response, or timeout). Gray `?` means a completed check could not run because curl is missing.
-  - Always checks the `default` profile at `${COLIMA_HOME:-$HOME/.colima}/default/docker.sock`, ignoring `COLIMA_PROFILE` and the current Docker context. Curl has a one-second timeout and bypasses HTTP proxies.
-  - Reuses the completed startup result even if the rest of startup takes over five seconds. Changing `COLIMA_HOME` before display invalidates the old result and schedules a background check for the new storage. A cache failure never triggers a synchronous fallback during startup or prompt rendering.
-  - Once a result has been displayed, later prompts do not trigger checks. Re-sourcing the module starts another background check if its cached result has expired and enables one more status display.
-  - External storage is accessed only by the background worker during normal startup/prompt operation.
+  - A detached worker checks the default profile under `${COLIMA_HOME:-$HOME/.colima}`. It checks the profile directory, then requires an exact `OK` from Docker's `/_ping` within one second. A failure ends the check immediately.
+  - After a successful ping, the worker requests the running container list with a three-second timeout. It probes each supported published PostgreSQL, Redis/Valkey, or LocalStack endpoint once using the same protocol checks as `colima-fix`. An empty list passes. Docker requests use the profile's Unix socket and bypass proxies.
+  - The first completed result appears after the username as a green (healthy) or red (failed) dot, or a gray question mark if a required probe tool is missing. Later prompts start at most one worker every five seconds. A red dot stays visible through refreshes and clears on a successful check. Subsequent healthy or unknown results are hidden.
+  - Storage changes invalidate the old result. Startup and prompt rendering never wait for the worker or redraw an idle prompt.
 - Output pattern:
-  - Prompt contains `[<username>]-[<icon>]-[<time>]` once the result is available, and `[<username>]-[<time>]` while pending and after the result has been displayed; worker output is suppressed.
+  - The segment is `[<username>]-[<icon>]-[<time>]` when visible and `[<username>]-[<time>]` when hidden.
   - Existing prompt colors, hooks, command-failure marker, and cat icon remain available.
 - Side effects:
   - Maintains atomic results in a private directory under local `/tmp`, removed at shell exit.
 - Manual verification:
-  - Open Bash/Zsh with a delayed probe and confirm the prompt appears before the probe completes, without a status segment. After completion, press Enter and verify the result appears once, then disappears on subsequent prompts. Verify a completed result is reused after slow startup without another probe.
+  - Open Bash/Zsh with a disposable missing `COLIMA_HOME`. Press Enter twice after the worker finishes and confirm both prompts show red. Switch to a healthy fixture, allow the background check to finish, and confirm the warning clears.
 
 ### Zsh prompt fitting
 
@@ -424,12 +422,12 @@ The prompt keeps higher-priority segments when space is limited. On each redraw 
 
 ### macOS centered row shortcuts
 
-- When Vorssaint is installed, macOS shell initialization builds the two Command Bar script entry points from the same native helper. An up-to-date installation skips the build. Ctrl+Option+O and Ctrl+Option+L use the centered half-width portion of the top and bottom rows on the focused window’s display. Shift selects the built-in center sixths.
+- When Vorssaint is installed, macOS shell initialization builds the two Command Bar script entry points from the same native helper. An up-to-date installation skips the build. Ctrl+Option+I and Ctrl+Option+K use the centered half-width portion of the top and bottom rows on the focused window’s display. Shift selects the built-in center sixths.
 
 ### Plasma 6 window tiling
 
 - A local KDE Plasma 6 interactive shell checks the window layout. After a successful, unchanged install check, subsequent shells verify checksums of the setup code, source profile, installed script and metadata, and saved state. A change or missing checksum falls back to `python3 desktop/plasma6/setup.py auto`. A fresh install loads the script into the running KWin session so its shortcuts work immediately. An unchanged completed install and a paused profile do no desktop writes. Other desktops and SSH sessions skip setup.
-- Setup installs a per-user KWin script under the XDG data directory, enables drag-to-edge snapping and maps the portable Vorssaint layout keys to KDE. The focused window uses its output's usable geometry. Ctrl+Alt+Shift+O places the window in the top-center sixth and Ctrl+Alt+Shift+L in the bottom-center sixth. Without Shift, O and L place a half-width, half-height window at the center of the same row. Restore walks back through recent placements per window.
+- Setup installs a per-user KWin script under the XDG data directory, enables drag-to-edge snapping and maps the portable Vorssaint layout keys to KDE. The focused window uses its output's usable geometry. Ctrl+Alt+Shift+I places the window in the top-center sixth and Ctrl+Alt+Shift+K in the bottom-center sixth. Without Shift, I and K place a half-width, half-height window at the center of the same row. Restore walks back through recent placements per window.
 - Shortcut conflicts are recorded in the XDG state directory before removing the occupied chord. Other bindings on the same action, including multi-key sequences, keep their values. Interrupted installs can be retried.
 - `undo` disables the script, returns managed edge options and displaced chords when they have not been reassigned, and pauses future automatic installs. `apply` resumes setup. Successful setup is quiet. Errors and skipped restores identify the affected operation on stderr.
 

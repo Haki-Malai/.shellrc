@@ -75,10 +75,11 @@ colima_health_probe() {
 }
 
 # /** Check supported published services from Docker's running container list.
+#  * @param $1 Optional attempts per endpoint (defaults to five for recovery).
 #  * @returns Nonzero for invalid stdin JSON or any unresponsive supported forward.
 #  */
 colima_health_verify() {
-  local endpoints host port service label attempt
+  local endpoints host port service label attempt attempts="${1:-5}"
   endpoints="$(jq -sr '
     if length != 1 then error("expected one Docker container list") else .[0] end |
     if type != "array" then error("invalid Docker container list") else . end |
@@ -94,9 +95,9 @@ colima_health_verify() {
   fi
   while IFS=$'\t' read -r host port service; do
     case "$service" in 5432) label=PostgreSQL ;; 6379) label=Valkey/Redis ;; 4566) label=LocalStack ;; esac
-    for attempt in 1 2 3 4 5; do
+    for ((attempt=1; attempt<=attempts; attempt++)); do
       if colima_health_probe "$host" "$port" "$service"; then break; fi
-      if [ "$attempt" -eq 5 ]; then
+      if [ "$attempt" -eq "$attempts" ]; then
         printf 'colima-fix: %s forward %s:%s failed: no valid protocol response\n' "$label" "$host" "$port" >&2
         return 1
       fi
@@ -110,6 +111,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ]; then
   case "${1-}" in
     cleanup) colima_health_cleanup "$2" ;;
     verify) colima_health_verify ;;
+    verify-once) colima_health_verify 1 ;;
     *) printf 'colima-fix: unknown health operation\n' >&2; exit 2 ;;
   esac
 fi

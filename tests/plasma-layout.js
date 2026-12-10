@@ -23,8 +23,8 @@ function checkFrame(x, y, width, height) {
     assert.deepEqual({...win.frameGeometry}, {x, y, width, height});
 }
 assert.equal(Object.keys(actions).length, 29);
-for (const [row, chords] of [["Ctrl+Alt+Shift+U","Ctrl+Alt+Shift+O","Ctrl+Alt+Shift+I"],
-                             ["Ctrl+Alt+Shift+J","Ctrl+Alt+Shift+L","Ctrl+Alt+Shift+K"]].entries()) {
+for (const [row, chords] of [["Ctrl+Alt+Shift+U","Ctrl+Alt+Shift+I","Ctrl+Alt+Shift+O"],
+                             ["Ctrl+Alt+Shift+J","Ctrl+Alt+Shift+K","Ctrl+Alt+Shift+L"]].entries()) {
     for (const [col, chord] of chords.entries()) {
         actions[chord]();
         const x = Math.round(col * 1201 / 3);
@@ -33,10 +33,13 @@ for (const [row, chords] of [["Ctrl+Alt+Shift+U","Ctrl+Alt+Shift+O","Ctrl+Alt+Sh
 }
 for (let i = 0; i < 6; i++) actions["Ctrl+Alt+Backspace"]();
 assert.deepEqual({...win.frameGeometry}, start);
-actions["Ctrl+Alt+O"]();
-checkFrame(300, 30, 601, 450);
-actions["Ctrl+Alt+L"]();
-checkFrame(300, 480, 601, 450);
+for (const [row, keys] of [["U", "I", "O"], ["J", "K", "L"]].entries()) {
+    for (const [col, key] of keys.entries()) {
+        actions["Ctrl+Alt+" + key]();
+        const x = Math.round(col * 1201 / 4);
+        checkFrame(x, 30 + row * 450, Math.round((col + 2) * 1201 / 4) - x, 450);
+    }
+}
 actions["Ctrl+Alt+T"]();
 checkFrame(300, 30, 601, 900);
 actions["Ctrl+Alt+Shift+Return"]();

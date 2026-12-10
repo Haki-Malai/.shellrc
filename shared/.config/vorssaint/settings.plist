@@ -152,7 +152,7 @@
 		ZX1d
 		</data>
 		<key>commandBarRowShortcuts</key>
-		<string>{"link.27F5E076-9EFA-484D-A4CA-5F14EAEEEAE2":"control+option:31","link.29223651-0267-4CFB-80BD-E606D2D43402":"control+option:37"}</string>
+		<string>{"link.27F5E076-9EFA-484D-A4CA-5F14EAEEEAE2":"control+option:34","link.29223651-0267-4CFB-80BD-E606D2D43402":"control+option:40"}</string>
 		<key>commandBarShortcut</key>
 		<string>option:49</string>
 		<key>commandBarShortcutEnabled</key>
@@ -1621,7 +1621,7 @@
 		<key>windowLayoutShortcutBottom</key>
 		<string>control+option:125</string>
 		<key>windowLayoutShortcutBottomCenterSixth</key>
-		<string>control+option+shift:37</string>
+		<string>control+option+shift:40</string>
 		<key>windowLayoutShortcutBottomLeft</key>
 		<string>control+option:38</string>
 		<key>windowLayoutShortcutBottomLeftSixth</key>
@@ -1629,9 +1629,9 @@
 		<key>windowLayoutShortcutBottomQuarter</key>
 		<string>none</string>
 		<key>windowLayoutShortcutBottomRight</key>
-		<string>control+option:40</string>
+		<string>control+option:37</string>
 		<key>windowLayoutShortcutBottomRightSixth</key>
-		<string>control+option+shift:40</string>
+		<string>control+option+shift:37</string>
 		<key>windowLayoutShortcutBottomThird</key>
 		<string>none</string>
 		<key>windowLayoutShortcutBottomTwoThirds</key>
@@ -1683,7 +1683,7 @@
 		<key>windowLayoutShortcutTop</key>
 		<string>control+option:126</string>
 		<key>windowLayoutShortcutTopCenterSixth</key>
-		<string>control+option+shift:31</string>
+		<string>control+option+shift:34</string>
 		<key>windowLayoutShortcutTopLeft</key>
 		<string>control+option:32</string>
 		<key>windowLayoutShortcutTopLeftSixth</key>
@@ -1691,9 +1691,9 @@
 		<key>windowLayoutShortcutTopQuarter</key>
 		<string>none</string>
 		<key>windowLayoutShortcutTopRight</key>
-		<string>control+option:34</string>
+		<string>control+option:31</string>
 		<key>windowLayoutShortcutTopRightSixth</key>
-		<string>control+option+shift:34</string>
+		<string>control+option+shift:31</string>
 		<key>windowLayoutShortcutTopThird</key>
 		<string>none</string>
 		<key>windowLayoutShortcutTopTwoThirds</key>

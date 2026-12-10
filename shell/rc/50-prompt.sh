@@ -1,6 +1,6 @@
 # shell/rc/50-prompt.sh
 
-# Check Docker in the background; display the completed result on one prompt.
+# Check Docker in the background; keep failures visible between checks.
 _shellrc_colima_cleanup() {
   if [ -n "${_SHELLRC_COLIMA_PID-}" ]; then
     kill "$_SHELLRC_COLIMA_PID" 2>/dev/null || true
@@ -17,10 +17,18 @@ _shellrc_colima_cleanup() {
 #  */
 _shellrc_colima_worker() {
   local cache="$1" storage="$2" generation="$3" state=unavailable response
-  if ! command -v curl >/dev/null 2>&1; then
+  if [ ! -d "$storage/default" ]; then
+    state=unavailable
+  elif ! command -v curl >/dev/null 2>&1; then
     state=unknown
   elif response="$(curl --noproxy '*' --silent --fail --max-time 1 --unix-socket "$storage/default/docker.sock" http://localhost/_ping)" && [ "$response" = OK ]; then
-    state=healthy
+    if ! command -v jq >/dev/null 2>&1 || ! command -v nc >/dev/null 2>&1; then
+      state=unknown
+    elif response="$(curl --noproxy '*' --silent --fail --max-time 3 --unix-socket "$storage/default/docker.sock" http://localhost/containers/json)"; then
+      if printf '%s' "$response" | bash "$DOTS_ROOT/shell/colima-health.sh" verify-once; then
+        state=healthy
+      fi
+    fi
   fi
   case "$state" in
     healthy) _SHELLRC_COLIMA_COLOR=46; _SHELLRC_COLIMA_ICON='●' ;;
@@ -46,7 +54,8 @@ _shellrc_colima_update() {
         _SHELLRC_COLIMA_VISIBLE="$_SHELLRC_COLIMA_ICON"
       fi
     else
-      unset _SHELLRC_COLIMA_VISIBLE
+      _shellrc_colima_update --refresh
+      [ "$_SHELLRC_COLIMA_COLOR" = 196 ] || unset _SHELLRC_COLIMA_VISIBLE
     fi
     return 0
   fi
@@ -69,7 +78,7 @@ _shellrc_colima_update() {
   fi
   if [ -r "$_SHELLRC_COLIMA_CACHE/result.$_SHELLRC_COLIMA_GENERATION" ]; then
     IFS=' ' read -r checked state <"$_SHELLRC_COLIMA_CACHE/result.$_SHELLRC_COLIMA_GENERATION"
-    if [ "${1-}" = --pending ] || [ "$(( SECONDS - checked ))" -lt 5 ]; then
+    if [ "${1-}" = --pending ] || [ "${1-}" = --refresh ] || [ "$(( SECONDS - checked ))" -lt 5 ]; then
       case "$state" in
         healthy) _SHELLRC_COLIMA_COLOR=46; _SHELLRC_COLIMA_ICON='●'; fresh=1 ;;
         unavailable) _SHELLRC_COLIMA_COLOR=196; _SHELLRC_COLIMA_ICON='●'; fresh=1 ;;
@@ -196,7 +205,7 @@ _shellrc_prompt_color_codes() {
 # zsh prompt (native, pretty)
 # ---------------------------
 if [ -n "${ZSH_VERSION-}" ]; then
-  emulate zsh -c "$(cat <<'ZSH'
+  IFS= read -r -d '' _shellrc_zsh_prompt <<'ZSH' || :
 emulate -L zsh
 autoload -U colors && colors
 setopt PROMPT_SUBST
@@ -345,7 +354,8 @@ if [[ -n ${KONSOLE_VERSION-} && -n ${TTY-} &&
 fi
 
 ZSH
-)"
+  emulate zsh -c "$_shellrc_zsh_prompt"
+  unset _shellrc_zsh_prompt
   _shellrc_colima_update
   _SHELLRC_COLIMA_FIRST_PROMPT=1
   return 0

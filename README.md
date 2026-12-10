@@ -140,9 +140,9 @@ For example, Ctrl+Alt+T now tiles the window into the center half.
 
 | Placement | Mac | Plasma |
 | --- | --- | --- |
-| Top row of sixths, left to right | ⌃⌥⇧U, ⌃⌥⇧O, ⌃⌥⇧I | Ctrl+Alt+Shift+U, Ctrl+Alt+Shift+O, Ctrl+Alt+Shift+I |
-| Bottom row of sixths, left to right | ⌃⌥⇧J, ⌃⌥⇧L, ⌃⌥⇧K | Ctrl+Alt+Shift+J, Ctrl+Alt+Shift+L, Ctrl+Alt+Shift+K |
-| Top-center / bottom-center, half width × half height | ⌃⌥O / ⌃⌥L | Ctrl+Alt+O / Ctrl+Alt+L |
+| Top row of sixths, left to right | ⌃⌥⇧U, ⌃⌥⇧I, ⌃⌥⇧O | Ctrl+Alt+Shift+U, Ctrl+Alt+Shift+I, Ctrl+Alt+Shift+O |
+| Bottom row of sixths, left to right | ⌃⌥⇧J, ⌃⌥⇧K, ⌃⌥⇧L | Ctrl+Alt+Shift+J, Ctrl+Alt+Shift+K, Ctrl+Alt+Shift+L |
+| Top-center / bottom-center, half width × half height | ⌃⌥I / ⌃⌥K | Ctrl+Alt+I / Ctrl+Alt+K |
 | Center half / center two thirds / right quarter | ⌃⌥T / R / 4 | Ctrl+Alt with T / R / 4 |
 | Maximize / maximize with margin | ⌃⌥Return / ⌃⌥⇧Return | Ctrl+Alt+Return / Ctrl+Alt+Shift+Return |
 | Restore the previous placement | ⌃⌥Delete | Ctrl+Alt+Backspace |
