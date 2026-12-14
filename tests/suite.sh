@@ -86,6 +86,8 @@ tests_suite_main() {
   run_test "lstype ranks lines" test_lstype_lines
   run_test "lstype ranks bytes" test_lstype_bytes
   run_test "lstype dir arg" test_lstype_dir_arg
+  run_test "Colima approvals follow physical directories and isolate shells" test_colima_directories
+  run_test "Colima mount guard, profile health and targeted recovery" test_colima_storage
   run_test "colima-fix recovery and failure handling" test_colima_fix_recovery
   run_test "colima-fix rejects unavailable storage and dependencies" test_colima_fix_preconditions
   run_test "Colima SSH cleanup and service response checks" test_colima_health_protocols
@@ -1585,6 +1587,125 @@ test_lstype_dir_arg() {
   rm -rf "$base"
 }
 
+test_colima_directories() (
+  local tmp project sibling shell_name
+  tmp="$(make_tmp_dir)" || return 1
+  trap 'rm -rf "$tmp"' EXIT
+  export HOME="$tmp/home" DOTS_OS=mac DOCKER_CONTEXT=stale
+  export COLIMA_HOME="$HOME/.colima" COLIMA_PROFILE=local DOCKER_HOST=stale
+  project="$tmp/judge [1]*"
+  sibling="$project-copy"
+  mkdir -p "$HOME" "$project/sub" "$sibling" || return 1
+  ln -s "$project" "$tmp/link" && ln -s "$sibling" "$project/out" || return 1
+  . "$DOTS_ROOT/shell/rc/45-colima.sh" || return 1
+  [ "$DOCKER_HOST" = unix:///Volumes/External/colima/default/docker.sock ] || return 1
+  [ -z "${DOCKER_CONTEXT+x}" ] && [ -z "$(colima-local list)" ] || return 1
+  colima-local --help | command grep -F 'Usage: colima-local' >/dev/null || return 1
+  ! colima-local allow "$tmp/missing" 2>/dev/null || return 1
+  ! colima-local revoke a b 2>/dev/null || return 1
+  cd "$project" && colima-local allow || return 1
+  [ "$COLIMA_HOME" = "$HOME/.colima" ] && [ "$LIMA_HOME" = "$COLIMA_HOME/_lima" ] || return 1
+  colima-local allow "$tmp/link" || return 1
+  [ "$(colima-local list)" = "$(pwd -P)" ] || return 1
+  cd sub && [ "$DOCKER_HOST" = "unix://$HOME/.colima/local/docker.sock" ] || return 1
+  sh -c '[ "$DOCKER_HOST" = "unix://$HOME/.colima/local/docker.sock" ] &&
+    [ "$COLIMA_PROFILE" = local ] && [ "$LIMA_HOME" = "$HOME/.colima/_lima" ]' || return 1
+  ! cd "$tmp/missing" 2>/dev/null || return 1
+  [ "$COLIMA_PROFILE" = local ] || return 1
+  pushd "$project/out" >/dev/null && [ "$COLIMA_PROFILE" = default ] || return 1
+  popd >/dev/null && [ "$COLIMA_PROFILE" = local ] || return 1
+
+  # A new shell must select from its own cwd even if it inherited the other VM.
+  shell_name="${BASH_VERSION:+bash}${ZSH_VERSION:+zsh}"
+  "$shell_name" -f -c '
+    cd "$1" && . "$DOTS_ROOT/shell/rc/45-colima.sh" &&
+      [ "$COLIMA_PROFILE" = default ] && colima-local allow &&
+      [ "$COLIMA_PROFILE" = local ]
+  ' shell "$sibling" || return 1
+  [ "$COLIMA_PROFILE" = local ] || return 1
+  colima-local revoke "$project" && [ "$COLIMA_PROFILE" = default ] || return 1
+  "$shell_name" -f -c '
+    cd "$1" && . "$DOTS_ROOT/shell/rc/45-colima.sh" &&
+      [ "$DOCKER_HOST" = "unix://$HOME/.colima/local/docker.sock" ]
+  ' shell "$sibling" || return 1
+  cd "$sibling" && [ "$COLIMA_PROFILE" = local ] || return 1
+  colima-local revoke && [ "$COLIMA_PROFILE" = default ] || return 1
+  [ -z "$(colima-local list)" ] && [ ! -e "$HOME/.colima" ]
+)
+
+test_colima_storage() (
+  local tmp external internal fix
+  tmp="$(make_tmp_dir)" || return 1
+  unset _SHELLRC_COLIMA_CACHE _SHELLRC_COLIMA_PID
+  trap '_shellrc_colima_cleanup; rm -rf "$tmp"' EXIT
+  tests__colima_fixture "$tmp" || return 1
+  export HOME="$tmp/home" DOTS_OS=mac
+  export SHELLRC_COLIMA_EXTERNAL_VOLUME="$tmp/external disk" SHELLRC_COLIMA_TEST_LOG="$tmp/calls"
+  external="$SHELLRC_COLIMA_EXTERNAL_VOLUME/colima"
+  internal="$HOME/.colima"
+  fix="$DOTS_ROOT/shell/colima-fix.sh"
+  mkdir -p "$external/default" "$internal/local" "$tmp/project" || return 1
+  touch "$external/default/colima.yaml" "$internal/local/colima.yaml"
+  cat >"$tmp/bin/mount" <<'EOF'
+#!/bin/sh
+printf 'disk on %s%s (apfs, local)\n' "$SHELLRC_COLIMA_EXTERNAL_VOLUME" "${MOUNT_SUFFIX-2}"
+EOF
+  cat >"$tmp/bin/colima" <<'EOF'
+#!/bin/sh
+[ "$LIMA_HOME" = "$COLIMA_HOME/_lima" ] && [ -z "${DOCKER_CONTEXT+x}" ] || exit 98
+[ "$DOCKER_HOST" = "unix://$COLIMA_HOME/$COLIMA_PROFILE/docker.sock" ] || exit 99
+printf '%s %s\n' "$COLIMA_HOME" "$*" >>"$SHELLRC_COLIMA_TEST_LOG"
+EOF
+  chmod +x "$tmp/bin/mount" "$tmp/bin/colima"
+  export PATH="$tmp/bin:$PATH"
+  . "$DOTS_ROOT/shell/rc/45-colima.sh" || return 1
+  cd "$tmp/project" || return 1
+  export MOUNT_SUFFIX=' (copy)'
+  ! colima start 2>/dev/null || return 1
+  ! colima-local start 2>/dev/null || return 1
+  ! "$fix" 2>/dev/null || return 1
+  [ ! -s "$tmp/calls" ] || return 1
+  colima-local allow && colima-local start || return 1
+  [ "$(cat "$tmp/calls")" = "$internal --profile local start --activate=false" ] || return 1
+  _shellrc_colima_update --prompt
+  tests__colima_wait && _shellrc_colima_update --prompt || return 1
+  [ "$_SHELLRC_COLIMA_COLOR" = 46 ] || return 1
+  command grep -F "$internal/local/docker.sock" "$tmp/calls" >/dev/null || return 1
+  colima-local status >"$tmp/status" || return 1
+  command grep -Fx 'Environment: local' "$tmp/status" >/dev/null || return 1
+  command grep -Fx 'Health: healthy' "$tmp/status" >/dev/null || return 1
+  : >"$tmp/calls"
+  ! "$fix" --external 2>/dev/null || return 1
+  ! "$fix" --local --external 2>/dev/null || return 1
+  [ ! -s "$tmp/calls" ] || return 1
+  "$fix" >/dev/null || return 1
+  command grep -Fx -- "$internal --profile local stop --force" "$tmp/calls" >/dev/null || return 1
+  command grep -Fx -- "$internal --profile local start --activate=false --save-config=false" "$tmp/calls" >/dev/null || return 1
+  command grep -F "$internal/local/docker.sock" "$tmp/calls" >/dev/null || return 1
+  ! command grep -F "$external" "$tmp/calls" >/dev/null || return 1
+  export MOUNT_SUFFIX=''
+  : >"$tmp/calls"
+  "$fix" --external >/dev/null && [ "$COLIMA_HOME" = "$internal" ] || return 1
+  command grep -Fx -- "$external --profile default stop" "$tmp/calls" >/dev/null || return 1
+  command grep -F "$external/default/docker.sock" "$tmp/calls" >/dev/null || return 1
+  cd .. && [ "$COLIMA_HOME" = "$external" ] || return 1
+  colima start || return 1
+  command grep -Fx -- "$external start --activate=false" "$tmp/calls" >/dev/null || return 1
+  export SHELLRC_COLIMA_TEST_CURL=28
+  _shellrc_colima_update --prompt
+  [ "$_SHELLRC_COLIMA_COLOR" = 244 ] || return 1
+  tests__colima_wait && _shellrc_colima_update --prompt || return 1
+  [ "$_SHELLRC_COLIMA_COLOR" = 196 ] || return 1
+  ! colima-local status >"$tmp/status" || return 1
+  command grep -Fx 'Environment: external' "$tmp/status" >/dev/null || return 1
+  command grep -Fx 'Health: unavailable' "$tmp/status" >/dev/null || return 1
+  unset SHELLRC_COLIMA_TEST_CURL
+  : >"$tmp/calls"
+  "$fix" --local >/dev/null && [ "$COLIMA_HOME" = "$external" ] || return 1
+  command grep -F "$internal/local/docker.sock" "$tmp/calls" >/dev/null || return 1
+  ! command grep -F "$external" "$tmp/calls" >/dev/null
+)
+
 tests__colima_fixture() {
   mkdir -p "$1/bin" "$1/storage/default" || return 1
   : >"$1/storage/default/colima.yaml"
@@ -1768,7 +1889,7 @@ set -eu
 . "$1"
 fixture="$2"
 mkdir "$fixture/storage space"
-instance="$fixture/storage space/_lima/colima"
+fixture_instance="$(cd "$fixture/storage space" && pwd -L)/_lima/colima"
 mode=normal
 printf '0' >"$fixture/ps-count"
 : >"$fixture/kills"
@@ -1783,13 +1904,13 @@ ps() {
   printf '%s' "$count" >"$fixture/ps-count"
   [ "$mode" != inspection-failure ] || return 1
   if [ "$mode" = hostagent ]; then
-    printf '%s 99 /usr/bin/limactl hostagent --pidfile %s/ha.pid --socket x\n' "$UID" "$instance"
+    printf '%s 99 /usr/bin/limactl hostagent --pidfile %s/ha.pid --socket x\n' "$UID" "$fixture_instance"
   fi
   if [ ! -f "$fixture/killed" ] && { [ "$mode" != reused ] || [ "$count" -eq 1 ]; }; then
-    printf '%s 101 ssh: %s/ssh.sock [mux]   \n' "$UID" "$instance"
+    printf '%s 101 ssh: %s/ssh.sock [mux]   \n' "$UID" "$fixture_instance"
   fi
-  printf '%s 102 ssh: %s/ssh.sock [mux]\n' "$((UID + 1))" "$instance"
-  printf '%s 103 ssh: %s-other/ssh.sock [mux]\n' "$UID" "$instance"
+  printf '%s 102 ssh: %s/ssh.sock [mux]\n' "$((UID + 1))" "$fixture_instance"
+  printf '%s 103 ssh: %s-other/ssh.sock [mux]\n' "$UID" "$fixture_instance"
 }
 
 # /** Record signals instead of sending them.
@@ -1809,6 +1930,14 @@ sleep() { :; }
 
 colima_health_cleanup "$fixture/storage space"
 [ "$(<"$fixture/kills")" = '-TERM 101' ]
+rm -f "$fixture/killed"
+: >"$fixture/kills"
+colima_health_cleanup "$fixture/storage space" local
+[ ! -s "$fixture/kills" ]
+fixture_instance="$fixture_instance-local"
+colima_health_cleanup "$fixture/storage space" local
+[ "$(<"$fixture/kills")" = '-TERM 101' ]
+fixture_instance="${fixture_instance%-local}"
 for mode in reused hostagent lingering inspection-failure; do
   rm -f "$fixture/killed"
   : >"$fixture/kills"

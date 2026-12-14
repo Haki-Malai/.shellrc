@@ -11,20 +11,20 @@ _shellrc_colima_cleanup() {
 
 # /** Probe Docker and retain the result even if the cache cannot be written.
 #  * @param $1 Cache directory (empty disables persistence).
-#  * @param $2 Colima storage directory.
+#  * @param $2 Selected Colima profile directory.
 #  * @param $3 Cache generation.
 #  * @returns Probe state through the prompt globals.
 #  */
 _shellrc_colima_worker() {
   local cache="$1" storage="$2" generation="$3" state=unavailable response
-  if [ ! -d "$storage/default" ]; then
+  if [ ! -d "$storage" ]; then
     state=unavailable
   elif ! command -v curl >/dev/null 2>&1; then
     state=unknown
-  elif response="$(curl --noproxy '*' --silent --fail --max-time 1 --unix-socket "$storage/default/docker.sock" http://localhost/_ping)" && [ "$response" = OK ]; then
+  elif response="$(curl --noproxy '*' --silent --fail --max-time 1 --unix-socket "$storage/docker.sock" http://localhost/_ping)" && [ "$response" = OK ]; then
     if ! command -v jq >/dev/null 2>&1 || ! command -v nc >/dev/null 2>&1; then
       state=unknown
-    elif response="$(curl --noproxy '*' --silent --fail --max-time 3 --unix-socket "$storage/default/docker.sock" http://localhost/containers/json)"; then
+    elif response="$(curl --noproxy '*' --silent --fail --max-time 3 --unix-socket "$storage/docker.sock" http://localhost/containers/json)"; then
       if printf '%s' "$response" | bash "$DOTS_ROOT/shell/colima-health.sh" verify-once; then
         state=healthy
       fi
@@ -59,7 +59,10 @@ _shellrc_colima_update() {
     fi
     return 0
   fi
-  local storage="${COLIMA_HOME:-$HOME/.colima}" checked state fresh=0
+  local storage="${COLIMA_HOME:-$HOME/.colima}/default" checked state fresh=0
+  if [ "${COLIMA_PROFILE-}" = local ] && [ "${COLIMA_HOME-}" = "$HOME/.colima" ]; then
+    storage="$COLIMA_HOME/local"
+  fi
   _SHELLRC_COLIMA_COLOR=244
   _SHELLRC_COLIMA_ICON='?'
   unset _SHELLRC_COLIMA_VISIBLE _SHELLRC_COLIMA_READY

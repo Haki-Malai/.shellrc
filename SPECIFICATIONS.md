@@ -74,10 +74,24 @@
 - Manual verification:
   - Source `shell/rc/init.sh` as a different user with inherited `PYENV_ROOT` pointing at the previous user's pyenv and confirm there is no `pyenv: cannot rehash` error.
 
+### Directory-based Colima storage on macOS
+
+- Interactive Bash and Zsh select storage on startup and directory changes. Each terminal exports its own `COLIMA_HOME`, `LIMA_HOME` (`$COLIMA_HOME/_lima`), `COLIMA_PROFILE` and `DOCKER_HOST` (`unix://$COLIMA_HOME/$COLIMA_PROFILE/docker.sock`). The shell clears inherited `DOCKER_CONTEXT` so Docker, Compose and child processes such as `pnpm dev:setup` use that socket.
+- The default is profile `default` under `/Volumes/External/colima`. Set `SHELLRC_COLIMA_EXTERNAL_VOLUME` before startup for a differently named mount point. The `colima` wrapper refuses to run without the exact mount, even if its directory exists. Docker stays pointed at the external socket while the SSD is absent.
+- Approved trees share profile `local` under `$HOME/.colima` on internal storage. Its VM, images, containers and volumes are separate from the external instance. Directory changes neither start nor stop VMs and never switch the global Docker context. Running both VMs still requires distinct published host ports.
+- Keep the `shell/rc/init.sh` source line in `~/.zshrc` and remove the old Colima exports and wrapper. New terminals load selection before the first prompt check.
+
+#### `colima-local`
+
+- `allow [directory]` and `revoke [directory]` default to the current directory and refresh this shell immediately. Approvals persist as one physical path per line in `~/.config/shellrc/colima-local`. Paths containing newlines are unsupported. Matching includes descendants, excludes similarly named siblings and follows symlinks to their targets. Revocation removes the exact entry. An approved ancestor still covers its descendants.
+- `list` prints each approval once. `start` requires an approved directory and starts the internal Docker VM without activating a global context. `status` prints the selected environment, profile, socket and prompt health (`healthy`, `unavailable` or `unknown`). `--help` prints usage.
+- Successful operations return zero. Invalid syntax returns 2, unavailable or unknown health returns 1, and startup propagates the Colima exit status.
+- To check manually, run `cd ~/Workspace/judgmatic`, `colima-local allow`, `colima-local start`, then `cd judgmatic-platform && docker ps`. Compare `colima-local status` with a second terminal outside the approved tree. Run `colima-local revoke ~/Workspace/judgmatic` to remove that approval.
+
 ### Colima Docker health icon
 - Expected behavior:
   - Bash and Zsh launch a detached background Docker check during initialization. Startup and prompt rendering never wait for the probe.
-  - A detached worker checks the default profile under `${COLIMA_HOME:-$HOME/.colima}`. It checks the profile directory, then requires an exact `OK` from Docker's `/_ping` within one second. A failure ends the check immediately.
+  - A detached worker checks the selected Colima profile directory (default profile on unmanaged shells), then requires an exact `OK` from Docker's `/_ping` within one second. A failure ends the check immediately.
   - After a successful ping, the worker requests the running container list with a three-second timeout. It probes each supported published PostgreSQL, Redis/Valkey, or LocalStack endpoint once using the same protocol checks as `colima-fix`. An empty list passes. Docker requests use the profile's Unix socket and bypass proxies.
   - The first completed result appears after the username as a green (healthy) or red (failed) dot, or a gray question mark if a required probe tool is missing. Later prompts start at most one worker every five seconds. A red dot stays visible through refreshes and clears on a successful check. Subsequent healthy or unknown results are hidden.
   - Storage changes invalidate the old result. Startup and prompt rendering never wait for the worker or redraw an idle prompt.
@@ -333,7 +347,7 @@ The prompt keeps higher-priority segments when space is limited. On each redraw 
 | `bbr` | Restart shortcut (`sudo shutdown -r now` on macOS, `shutdown -r 0` otherwise). | No stable output guaranteed. | Mirrors underlying shutdown command. | Host restart. | `alias bbr` (do not execute casually) |
 | `python` | Maps to `python3`. | Mirrors `python3`. | Mirrors `python3`. | None. | `alias python`; `python --version` |
 | `pip` | Maps to `pip3`. | Mirrors `pip3`. | Mirrors `pip3`. | Package management side effects depend on command. | `alias pip`; `pip --version` |
-| `colima-fix` | Runs `shell/colima-fix.sh` for the default profile. | Progress and Colima diagnostics; see script contract. | Mirrors recovery result. | Stops and starts the default Colima VM. | `colima-fix --help`; exercise recovery with stub tools. |
+| `colima-fix` | Runs `shell/colima-fix.sh` for the selected profile or the requested override. | Progress and Colima diagnostics. | Mirrors recovery result. | Stops and starts the targeted VM. | Run `colima-fix --help` and exercise recovery with stub tools. |
 | `nmr` | On Linux, restart NetworkManager. On macOS, flush DNS caches, restart `mDNSResponder`, and set `Wi-Fi` DNS servers to `1.1.1.1` and `8.8.8.8`. | No stable output guaranteed. | Mirrors underlying commands. | Network interruption/restart; on macOS also updates Wi-Fi DNS servers. | `alias nmr` |
 | `webunblocker` (Linux) | Remove `/etc/hosts`, then run `nmr`. | No stable output guaranteed. | Mirrors underlying commands. | Deletes `/etc/hosts`, restarts network. | `alias webunblocker` |
 
@@ -341,25 +355,25 @@ The prompt keeps higher-priority segments when space is limited. On each redraw 
 
 ### `shell/colima-fix.sh`
 - Expected behavior:
-  - Accepts no arguments or `--help`; rejects other arguments.
-  - Requires `colima`, `curl`, `jq`, `nc` (with `-w` timeout support), `ps`, and readable `${COLIMA_HOME:-$HOME/.colima}/default/colima.yaml`; checks storage again before startup and refuses unavailable storage/configuration without creating directories.
-  - Runs `colima --profile default stop`, `colima --profile default stop --force`, SSH cleanup, then `colima --profile default start`. Both stop failures are reported but do not prevent later recovery steps unless the default profile host agent is still running.
-  - Before startup, `shell/colima-health.sh` sends TERM only to current-user SSH masters whose full process title exactly matches this storage directory’s `_lima/colima/ssh.sock [mux]`. It rechecks identity before signaling, waits up to five seconds for all matching masters to exit, and refuses startup if cleanup fails. No control socket is required, and no new master is started before old masters finish exiting.
+  - With no arguments, recovers the directory-selected instance on macOS. `--local` or `--external` selects that instance for this invocation only. A standalone custom Colima home and unmanaged shells retain default-profile recovery. `--help` prints usage.
+  - Requires `colima`, `curl`, `jq`, `nc` (with `-w` timeout support), `ps`, and a readable `colima.yaml` in the targeted profile directory. Rechecks storage before each recovery step and refuses unavailable storage without creating directories.
+  - Runs `colima --profile <profile> stop`, force-stop, SSH cleanup, then start. Managed recovery disables context activation and config writes. Stop failures are reported and recovery continues unless the targeted host agent is still running.
+  - Before startup, `shell/colima-health.sh` sends TERM only to current-user SSH masters whose full process title matches the target's `_lima/colima/ssh.sock [mux]` or `_lima/colima-local/ssh.sock [mux]`, respectively for external or internal storage. It rechecks identity before signaling, waits up to five seconds for all matching masters to exit, and refuses startup if cleanup fails. No control socket is required, and no new master is started before old masters finish exiting.
   - Ignores `COLIMA_PROFILE`. Preserves upstream diagnostics; after startup, requires a successful Docker `GET /_ping` response with body `OK`, using the profile socket with five attempts, a one-second timeout per attempt, and one-second retry delays. Local socket probes bypass HTTP proxies.
   - Reads running containers from Docker `GET /containers/json` (three-second timeout), then verifies published TCP ports by container port: PostgreSQL 5432 via SSL negotiation (`S`/`N`), Valkey/Redis 6379 via PING (`PONG` or an authentication-required response), and LocalStack 4566 via HTTP 200 JSON containing `services` at `/_localstack/health`. Host ports are discovered, including remapped ports such as 15432 and 16379. Wildcard bindings are checked through loopback. Each service gets five attempts with one-second socket timeouts and retry delays; an accepting-but-silent tunnel fails.
   - Reports when no supported published services are running. Other protocols and unpublished services are not checked. Protocol responses establish forwarding, not authenticated database queries, Prisma connectivity, or individual LocalStack service readiness.
   - Ctrl+C cancels remaining recovery steps. Does not delete data, edit configuration, or repair disks.
 - Output pattern:
-  - Help begins `Usage: colima-fix [--help]`.
-  - Progress begins `colima-fix:`; successful recovery contains `default profile recovered; Docker is responding`.
+  - Help begins `Usage: colima-fix [--local|--external|--help]`.
+  - Progress begins `colima-fix:` and successful recovery identifies the recovered profile and reports `Docker is responding`.
   - Failures identify unsupported arguments, missing commands, unavailable configuration/storage, stop failures, incomplete SSH cleanup, failed Docker health check, port-discovery errors, or unresponsive supported service forwards.
 - Exit behavior:
   - `0` for help or verified recovery; `2` for unsupported arguments; `127` for missing dependencies.
   - Returns the startup command's failure status, or `1` for unavailable storage, incomplete SSH cleanup, unhealthy Docker, or failed service verification. Cancellation returns `130` (INT) or `143` (TERM).
 - Side effects:
-  - Stops and restarts the default VM, interrupting its running workloads, and terminates matching leftover SSH masters after shutdown. Colima recreates its normal forwards during startup using the existing configuration; the script does not hard-code SSH forwarding rules or change other profiles.
+  - Stops and restarts the targeted VM, interrupting its running workloads, and terminates matching leftover SSH masters after shutdown. Colima recreates its normal forwards during startup using the existing configuration.
 - Manual verification:
-  - `shell/colima-fix.sh --help`; with temporary `colima`/`curl`/`ps` stubs, verify order, continuing after stop failures, and refusing cleanup/startup/health failures. Use shell fixtures to verify process matching, request bytes, service responses, retries, and rejection of silent peers. For a live check, verify the first prompt in Bash/Zsh and probe supported published services; a real recovery interrupts the default VM.
+  - Run `shell/colima-fix.sh --help`. With temporary `colima`, `curl` and `ps` stubs, verify that bare recovery and both overrides use the expected profile, socket and SSH masters. Check stop failures, cleanup and startup failures, request bytes, service responses, retries and rejection of silent peers. A live recovery interrupts the targeted VM.
 
 ### `tests/run.sh`
 - Expected behavior:
@@ -445,6 +459,7 @@ The following are implementation helpers, not direct user contracts:
 - `_shellrc_current_user`, `_shellrc_user_home`, `_shellrc_path_home_user`, `_shellrc_home_for_current_user`, `_shellrc_cd_home_if_foreign_pwd`, `_shellrc_pyenv_root_is_safe`
 - `_shellrc_lan_ip`, `_shellrc_prompt_username`, `_shellrc_prompt_user_hex`, `_shellrc_prompt_color_codes`, `_ip_mask`, `_git_branch`, `_venv_seg`, `_git_seg`, `_py_seg`, `_node_seg`, `_npm_seg`, `_ip_seg`, `__visible_len`, `_build_prompt`, `precmd`
 - `_shellrc_colima_cleanup`, `_shellrc_colima_worker`, `_shellrc_colima_update`, `_shellrc_colima_prompt_tick`
+- `_shellrc_colima_approved`, `_shellrc_colima_select`, `_shellrc_colima_require_mount`, `_shellrc_colima_edit`, `_shellrc_colima_before_command`
 - `_shellrc_restore_keys`, `_load_glob`, `_load_funcs`
 
 Agents should not assert stable output contracts for these helpers unless they are intentionally promoted to user-facing commands.
@@ -462,10 +477,13 @@ Contracts in this document are grounded in:
 - `shell/functions/gdc.sh`
 - `shell/colima-fix.sh`
 - `shell/colima-health.sh`
+- `shell/colima-storage.sh`
 - `shell/rc/01-user-context.sh`
 - `shell/rc/05-pyenv.sh`
 - `shell/rc/12-safety-keys.sh`
 - `shell/rc/20-aliases.sh`
+- `shell/rc/30-directory-history.sh`
+- `shell/rc/45-colima.sh`
 - `shell/rc/50-prompt.sh`
 - `shell/rc/90-os-linux.sh`
 - `shell/rc/init.sh`

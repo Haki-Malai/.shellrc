@@ -101,6 +101,33 @@ Quick reference (press `Esc` to return to normal mode first):
 | `:q` then Enter | Quit; Vim warns if changes have not been saved |
 | `:wq` then Enter | Save and quit |
 
+## Choosing Colima storage on macOS
+
+Bash and Zsh use the external SSD at `/Volumes/External` by default. Keep
+the `shell/rc/init.sh` source line in your shell startup file and remove
+older Colima exports and wrappers. Open a new terminal to pick up the change.
+
+To use the internal SSD for a project and all its subdirectories, run
+
+```bash
+cd ~/Workspace/judgmatic
+colima-local allow
+colima-local start
+cd judgmatic-platform
+colima-local status
+docker ps
+```
+
+Approved directories share the `local` VM in `~/.colima`. It starts with
+its own images and volumes. Each terminal selects its Docker socket, so
+commands such as `pnpm dev:setup` follow the same choice. Leaving the tree
+switches back to external storage and leaves both VMs alone.
+
+Use `colima-local list` to see approvals and `colima-local revoke ~/Workspace/judgmatic`
+to remove one. The prompt dot and `colima-fix` follow the selected VM.
+To recover a specific VM, use `colima-fix --local` or `colima-fix --external`.
+Recovery interrupts workloads on that VM.
+
 ## 14 pt text on macOS
 
 Run this from the repository root to set the macOS 26 default reading size and

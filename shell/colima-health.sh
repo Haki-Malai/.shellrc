@@ -12,7 +12,7 @@ colima_health_masters() {
     [ "$proc_uid" = "$UID" ] || continue
     case "$args" in
       *"limactl hostagent --pidfile $instance/ha.pid "*)
-        printf 'colima-fix: default profile host agent is still running; refusing SSH cleanup\n' >&2
+        printf 'colima-fix: host agent is still running for %s; refusing SSH cleanup\n' "$instance" >&2
         return 1 ;;
     esac
     [ "$args" != "ssh: $instance/ssh.sock [mux]" ] || printf '%s\n' "$pid"
@@ -21,11 +21,13 @@ colima_health_masters() {
 
 # /** Terminate only this profile's SSH masters after its host agent has stopped.
 #  * @param $1 Colima storage directory.
+#  * @param $2 Optional profile name (default or local).
 #  * @returns Nonzero if shutdown, inspection, or cleanup is incomplete.
 #  */
 colima_health_cleanup() {
   local instance masters current pid attempt
   instance="$(cd -- "$1" && pwd -L)/_lima/colima" || return 1
+  [ "${2:-default}" = default ] || instance="$instance-$2"
   masters="$(colima_health_masters "$instance")" || return 1
   while read -r pid; do
     [ -n "$pid" ] || continue
