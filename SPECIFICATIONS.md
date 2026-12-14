@@ -93,15 +93,15 @@
   - Bash and Zsh launch a detached background Docker check during initialization. Startup and prompt rendering never wait for the probe.
   - A detached worker checks the selected Colima profile directory (default profile on unmanaged shells), then requires an exact `OK` from Docker's `/_ping` within one second. A failure ends the check immediately.
   - After a successful ping, the worker requests the running container list with a three-second timeout. It probes each supported published PostgreSQL, Redis/Valkey, or LocalStack endpoint once using the same protocol checks as `colima-fix`. An empty list passes. Docker requests use the profile's Unix socket and bypass proxies.
-  - The first completed result appears after the username as a green (healthy) or red (failed) dot, or a gray question mark if a required probe tool is missing. Later prompts start at most one worker every five seconds. A red dot stays visible through refreshes and clears on a successful check. Subsequent healthy or unknown results are hidden.
+  - Every prompt displays a dot after the username. Gray means pending or unknown, green means healthy, and red means a check failed. Prompts refresh the result in the background at most once every five seconds and show the last completed result during refresh.
   - Storage changes invalidate the old result. Startup and prompt rendering never wait for the worker or redraw an idle prompt.
 - Output pattern:
-  - The segment is `[<username>]-[<icon>]-[<time>]` when visible and `[<username>]-[<time>]` when hidden.
+  - The prompt includes `[<username>]-[●]-[<time>]`.
   - Existing prompt colors, hooks, command-failure marker, and cat icon remain available.
 - Side effects:
   - Maintains atomic results in a private directory under local `/tmp`, removed at shell exit.
 - Manual verification:
-  - Open Bash/Zsh with a disposable missing `COLIMA_HOME`. Press Enter twice after the worker finishes and confirm both prompts show red. Switch to a healthy fixture, allow the background check to finish, and confirm the warning clears.
+  - Open Bash/Zsh with a disposable missing `COLIMA_HOME`. Press Enter twice after the worker finishes and confirm both prompts show red. Switch to a healthy fixture, allow the background check to finish, and confirm the dot turns green and stays visible on subsequent prompts.
 
 ### Zsh prompt fitting
 

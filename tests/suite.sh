@@ -2326,37 +2326,21 @@ test_colima_prompt_initial_check() (
     kill -0 "$_SHELLRC_COLIMA_PID" 2>/dev/null || return 1
     _shellrc_colima_update --prompt
     kill -0 "$_SHELLRC_COLIMA_PID" 2>/dev/null || return 1
-    [ -z "${_SHELLRC_COLIMA_VISIBLE-}" ] || return 1
-    [ "${_SHELLRC_COLIMA_FIRST_PROMPT-}" = 1 ] || return 1
+    tests__colima_segment_color 244 || return 1
     tests__colima_wait || return 1
-    # Slow remaining startup must reuse the completed result without a second probe.
-    if [ "$expected" = 46 ]; then
-      printf '%s healthy\n' "$((SECONDS - 5))" >"$_SHELLRC_COLIMA_CACHE/result.$_SHELLRC_COLIMA_GENERATION"
-    fi
-    _SHELLRC_COLIMA_LAST=$((SECONDS - 5))
-    if [ -n "${ZSH_VERSION-}" ]; then _build_prompt 0; else _shellrc_colima_prompt_tick; fi
-    [ "$_SHELLRC_COLIMA_COLOR" = "$expected" ] && [ "${_SHELLRC_COLIMA_VISIBLE-}" = '●' ] || return 1
-    [ -z "${_SHELLRC_COLIMA_FIRST_PROMPT-}" ] || return 1
-    _SHELLRC_COLIMA_LAST=$SECONDS
-    _shellrc_colima_update --prompt
+    tests__colima_segment_color "$expected" || return 1
+    tests__colima_segment_color "$expected" || return 1
     if [ "$expected" = 196 ]; then
-      [ "$_SHELLRC_COLIMA_VISIBLE" = '●' ] && [ "$_SHELLRC_COLIMA_COLOR" = 196 ] || return 1
       ! command grep -q /containers/json "$tmp/calls" || return 1
-    else
-      tests__colima_segment_hidden || return 1
-      [ "$(wc -l <"$tmp/calls" | tr -d ' ')" -eq 2 ] || return 1
     fi
     _shellrc_colima_cleanup
   done
   unset SHELLRC_COLIMA_TEST_CURL SHELLRC_COLIMA_TEST_DELAY
   . "$DOTS_ROOT/shell/rc/50-prompt.sh" || return 1
   tests__colima_wait || return 1
-  # A completed unknown check is distinct from a pending check and is displayed once.
   printf '%s unknown\n' "$SECONDS" >"$_SHELLRC_COLIMA_CACHE/result.$_SHELLRC_COLIMA_GENERATION"
-  _shellrc_colima_update --prompt
-  [ "$_SHELLRC_COLIMA_ICON" = '?' ] && [ "${_SHELLRC_COLIMA_VISIBLE-}" = '?' ] || return 1
-  _shellrc_colima_update --prompt
-  tests__colima_segment_hidden || return 1
+  tests__colima_segment_color 244 || return 1
+  tests__colima_segment_color 244 || return 1
 )
 
 test_colima_prompt_states() (
@@ -2366,21 +2350,13 @@ test_colima_prompt_states() (
   tests__colima_fixture "$tmp" || return 1
   export PATH="$tmp/bin:$PATH" COLIMA_HOME="$tmp/storage" COLIMA_PROFILE=other
   export SHELLRC_COLIMA_TEST_LOG="$tmp/calls"
-  unset _SHELLRC_COLIMA_CACHE _SHELLRC_COLIMA_PID _SHELLRC_COLIMA_FIRST_PROMPT
+  unset _SHELLRC_COLIMA_CACHE _SHELLRC_COLIMA_PID
   _shellrc_colima_update
-  [ "$_SHELLRC_COLIMA_ICON" = '?' ] || return 1
+  [ "$_SHELLRC_COLIMA_COLOR" = 244 ] || return 1
   tests__colima_wait || return 1
   _shellrc_colima_update
-  [ "$_SHELLRC_COLIMA_COLOR" = 46 ] && [ "$_SHELLRC_COLIMA_ICON" = '●' ] || return 1
-  [ "${_SHELLRC_COLIMA_VISIBLE-}" = '●' ] || return 1
+  tests__colima_segment_color 46 || return 1
   command grep -F -- "$COLIMA_HOME/default/docker.sock" "$tmp/calls" >/dev/null || return 1
-  if [ -n "${ZSH_VERSION-}" ]; then
-    _SHELLRC_COLIMA_FIRST_PROMPT=1
-    _build_prompt 0
-    case "$PROMPT" in *'%n%f]-[%F{46}●%f]-['*) :;; *) return 1;; esac
-  else
-    case "$PS1" in *'\u\[\e[0;37m\]]-${_SHELLRC_COLIMA_VISIBLE+[}\[\e[38;5;${_SHELLRC_COLIMA_COLOR:-244}m\]${_SHELLRC_COLIMA_VISIBLE-}\[\e[0;37m\]${_SHELLRC_COLIMA_VISIBLE+]-}['*) :;; *) return 1;; esac
-  fi
   export SHELLRC_COLIMA_TEST_CURL=28
   _SHELLRC_COLIMA_LAST=-5
   _shellrc_colima_update
@@ -2407,16 +2383,16 @@ test_colima_prompt_states() (
   _shellrc_colima_update --prompt
   tests__colima_wait || return 1
   _shellrc_colima_update --prompt
-  [ "$_SHELLRC_COLIMA_COLOR" = 196 ] && [ "$_SHELLRC_COLIMA_VISIBLE" = '●' ] || return 1
+  tests__colima_segment_color 196 || return 1
   [ "$(command grep -c '14566/_localstack/health' "$tmp/calls")" -eq 1 ] || return 1
   unset SHELLRC_COLIMA_TEST_CONTAINERS
   printf '%s unavailable\n' "$((SECONDS - 5))" >"$_SHELLRC_COLIMA_CACHE/result.$_SHELLRC_COLIMA_GENERATION"
   _SHELLRC_COLIMA_LAST=-5
   _shellrc_colima_update --prompt
-  [ "$_SHELLRC_COLIMA_VISIBLE" = '●' ] || return 1
+  [ "$_SHELLRC_COLIMA_COLOR" = 196 ] || return 1
   tests__colima_wait || return 1
   _shellrc_colima_update --prompt
-  [ "$_SHELLRC_COLIMA_COLOR" = 46 ] && [ -z "${_SHELLRC_COLIMA_VISIBLE-}" ] || return 1
+  tests__colima_segment_color 46 || return 1
 
   # A missing curl is unknown rather than a claim about Docker health.
   local original_path="$PATH"
@@ -2427,9 +2403,7 @@ test_colima_prompt_states() (
   PATH="$original_path"
   tests__colima_wait || return 1
   _shellrc_colima_update
-  [ "$_SHELLRC_COLIMA_ICON" = '?' ] || return 1
-  [ -z "${_SHELLRC_COLIMA_VISIBLE-}" ] || return 1
-  tests__colima_segment_hidden || return 1
+  [ "$_SHELLRC_COLIMA_COLOR" = 244 ] || return 1
 
   # Missing storage fails before any Docker request.
   : >"$tmp/calls"
@@ -2438,16 +2412,18 @@ test_colima_prompt_states() (
   [ "$_SHELLRC_COLIMA_COLOR" = 196 ] && [ ! -s "$tmp/calls" ] || return 1
 )
 
-tests__colima_segment_hidden() {
+tests__colima_segment_color() {
   local segment
   if [ -n "${ZSH_VERSION-}" ]; then
     _build_prompt 0
-    case "$PROMPT" in *'%n%f]-['*) :;; *) return 1;; esac
-    case "$PROMPT" in *'?%f]'*|*'●'*|*'[]'*|*']--['*) return 1;; esac
+    case "$PROMPT" in *"%n%f]-[%F{$1}●%f]-["*) return 0;; esac
   else
+    _shellrc_colima_prompt_tick
+    case "$PS1" in *"$colima"*) :;; *) return 1;; esac
     segment="$(eval "printf '%s' \"$colima\"")"
-    case "$segment" in *'?'*|*'[]'*|*']-'*|*'●'*) return 1;; esac
+    case "$segment" in *"38;5;${1}m"*"●"*"]-") return 0;; esac
   fi
+  return 1
 }
 
 test_colima_prompt_cache() (
@@ -2457,7 +2433,7 @@ test_colima_prompt_cache() (
   tests__colima_fixture "$tmp" || return 1
   export PATH="$tmp/bin:$PATH" COLIMA_HOME="$tmp/storage"
   export SHELLRC_COLIMA_TEST_LOG="$tmp/calls" SHELLRC_COLIMA_TEST_DELAY=0.4
-  unset _SHELLRC_COLIMA_CACHE _SHELLRC_COLIMA_PID _SHELLRC_COLIMA_FIRST_PROMPT
+  unset _SHELLRC_COLIMA_CACHE _SHELLRC_COLIMA_PID
   _shellrc_colima_update
   first_pid="$_SHELLRC_COLIMA_PID"
   first_cache="$_SHELLRC_COLIMA_CACHE"
@@ -2470,12 +2446,10 @@ test_colima_prompt_cache() (
   mkdir -p "$tmp/other storage/default"
   COLIMA_HOME="$tmp/other storage"
   _shellrc_colima_update
-  [ "$_SHELLRC_COLIMA_PID" = "$first_pid" ] && [ "$_SHELLRC_COLIMA_ICON" = '?' ] || return 1
+  [ "$_SHELLRC_COLIMA_PID" = "$first_pid" ] && [ "$_SHELLRC_COLIMA_COLOR" = 244 ] || return 1
   tests__colima_wait || return 1
   _shellrc_colima_update
-  [ "$_SHELLRC_COLIMA_ICON" = '?' ] || return 1
-  [ -z "${_SHELLRC_COLIMA_VISIBLE-}" ] || return 1
-  tests__colima_segment_hidden || return 1
+  [ "$_SHELLRC_COLIMA_COLOR" = 244 ] || return 1
   tests__colima_wait || return 1
   _shellrc_colima_update
   [ "$_SHELLRC_COLIMA_COLOR" = 46 ] || return 1
@@ -2485,9 +2459,7 @@ test_colima_prompt_cache() (
   printf '%s healthy\n' "$((SECONDS - 5))" >"$first_cache/result.$_SHELLRC_COLIMA_GENERATION"
   _SHELLRC_COLIMA_LAST=$((SECONDS - 5))
   _shellrc_colima_update
-  [ "$_SHELLRC_COLIMA_ICON" = '?' ] || return 1
-  [ -z "${_SHELLRC_COLIMA_VISIBLE-}" ] || return 1
-  tests__colima_segment_hidden || return 1
+  [ "$_SHELLRC_COLIMA_COLOR" = 244 ] || return 1
   tests__colima_wait || return 1
   [ "$(wc -l <"$tmp/calls" | tr -d ' ')" -eq 6 ] || return 1
   _shellrc_colima_cleanup
@@ -2570,7 +2542,7 @@ test_zsh_prompt_fits_versions() (
   trap 'rm -rf -- "$tmp"' EXIT
   cd -- "$tmp" || return 1
   touch app.py app.js
-  unset _PY_VERSION_CACHE _NODE_VERSION_CACHE _NPM_VERSION_CACHE _SHELLRC_COLIMA_FIRST_PROMPT
+  unset _PY_VERSION_CACHE _NODE_VERSION_CACHE _NPM_VERSION_CACHE
   _SHELLRC_PROMPT_COLOR_CODES='77 88 99'
   _git_branch() { printf '%s\n' main; }
   _shellrc_lan_ip() { printf '%s\n' "${_SHELLRC_LAN_IP_CACHE:-192.0.2.1}"; }

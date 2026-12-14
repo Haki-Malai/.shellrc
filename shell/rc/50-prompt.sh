@@ -31,9 +31,9 @@ _shellrc_colima_worker() {
     fi
   fi
   case "$state" in
-    healthy) _SHELLRC_COLIMA_COLOR=46; _SHELLRC_COLIMA_ICON='●' ;;
-    unavailable) _SHELLRC_COLIMA_COLOR=196; _SHELLRC_COLIMA_ICON='●' ;;
-    *) _SHELLRC_COLIMA_COLOR=244; _SHELLRC_COLIMA_ICON='?' ;;
+    healthy) _SHELLRC_COLIMA_COLOR=46 ;;
+    unavailable) _SHELLRC_COLIMA_COLOR=196 ;;
+    *) _SHELLRC_COLIMA_COLOR=244 ;;
   esac
   [ -n "$cache" ] || return 0
   printf '%s %s\n' "$SECONDS" "$state" >"$cache/result.$generation.tmp" &&
@@ -46,26 +46,11 @@ _shellrc_colima_worker() {
 #  */
 _shellrc_colima_update() {
   [ -z "${ZSH_VERSION-}" ] || setopt local_options no_monitor no_notify
-  if [ "${1-}" = --prompt ]; then
-    if [ "${_SHELLRC_COLIMA_FIRST_PROMPT-}" = 1 ]; then
-      _shellrc_colima_update --pending
-      if [ "${_SHELLRC_COLIMA_READY-}" = 1 ]; then
-        unset _SHELLRC_COLIMA_FIRST_PROMPT
-        _SHELLRC_COLIMA_VISIBLE="$_SHELLRC_COLIMA_ICON"
-      fi
-    else
-      _shellrc_colima_update --refresh
-      [ "$_SHELLRC_COLIMA_COLOR" = 196 ] || unset _SHELLRC_COLIMA_VISIBLE
-    fi
-    return 0
-  fi
   local storage="${COLIMA_HOME:-$HOME/.colima}/default" checked state fresh=0
   if [ "${COLIMA_PROFILE-}" = local ] && [ "${COLIMA_HOME-}" = "$HOME/.colima" ]; then
     storage="$COLIMA_HOME/local"
   fi
   _SHELLRC_COLIMA_COLOR=244
-  _SHELLRC_COLIMA_ICON='?'
-  unset _SHELLRC_COLIMA_VISIBLE _SHELLRC_COLIMA_READY
   if [ -z "${_SHELLRC_COLIMA_CACHE-}" ]; then
     _SHELLRC_COLIMA_CACHE="$(mktemp -d /tmp/shellrc-colima.XXXXXX)" || {
       [ "${1-}" != --sync ] || _shellrc_colima_worker '' "$storage" 0 >/dev/null 2>&1
@@ -81,19 +66,13 @@ _shellrc_colima_update() {
   fi
   if [ -r "$_SHELLRC_COLIMA_CACHE/result.$_SHELLRC_COLIMA_GENERATION" ]; then
     IFS=' ' read -r checked state <"$_SHELLRC_COLIMA_CACHE/result.$_SHELLRC_COLIMA_GENERATION"
-    if [ "${1-}" = --pending ] || [ "${1-}" = --refresh ] || [ "$(( SECONDS - checked ))" -lt 5 ]; then
+    if [ "${1-}" = --prompt ] || [ "$(( SECONDS - checked ))" -lt 5 ]; then
       case "$state" in
-        healthy) _SHELLRC_COLIMA_COLOR=46; _SHELLRC_COLIMA_ICON='●'; fresh=1 ;;
-        unavailable) _SHELLRC_COLIMA_COLOR=196; _SHELLRC_COLIMA_ICON='●'; fresh=1 ;;
+        healthy) _SHELLRC_COLIMA_COLOR=46; fresh=1 ;;
+        unavailable) _SHELLRC_COLIMA_COLOR=196; fresh=1 ;;
         unknown) fresh=1 ;;
       esac
     fi
-  fi
-  [ "$fresh" -eq 0 ] || _SHELLRC_COLIMA_READY=1
-  [ "$_SHELLRC_COLIMA_ICON" = '?' ] || _SHELLRC_COLIMA_VISIBLE="$_SHELLRC_COLIMA_ICON"
-  # The startup result is shown once, even if the rest of startup took longer.
-  if [ "${1-}" = --pending ] && [ "$fresh" -eq 1 ]; then
-    return 0
   fi
   if [ "${1-}" = --sync ]; then
     if [ "$fresh" -eq 0 ]; then
@@ -289,8 +268,7 @@ _build_prompt() {
   _shellrc_colima_update --prompt
   local error_segment=""
   (( previous_status == 0 )) || error_segment='%F{196}[✗]%f-'
-  local colima_segment=""
-  [[ -z ${_SHELLRC_COLIMA_VISIBLE-} ]] || colima_segment="[%F{${_SHELLRC_COLIMA_COLOR}}${_SHELLRC_COLIMA_VISIBLE}%f]-"
+  local colima_segment="[%F{${_SHELLRC_COLIMA_COLOR}}●%f]-"
   local prefix="%F{250}┌%f${error_segment}$(_venv_seg)[%F{${user_color}}%n%f]-${colima_segment}[%F{${time_color}}%*%f]-"
   local suffix="[%F{70}%~%f]"
   local branch="$(_git_seg)" versions="" segment piece candidate first len plain npm_cli
@@ -360,7 +338,6 @@ ZSH
   emulate zsh -c "$_shellrc_zsh_prompt"
   unset _shellrc_zsh_prompt
   _shellrc_colima_update
-  _SHELLRC_COLIMA_FIRST_PROMPT=1
   return 0
 fi
 
@@ -400,7 +377,7 @@ _shellrc_colima_cleanup" EXIT
   xMark='$([[ ${_SHELLRC_PROMPT_EXIT_STATUS:-$?} != 0 ]] && echo "['$color_red$Xmark$white']-")'
   usrPrompt="[\[\e[0;5;38;5;197m\]\$"$white"]-"
   [ ${EUID} != 0 ] && username="["$usernameColor"\u"$white"]-"
-  colima='${_SHELLRC_COLIMA_VISIBLE+[}\[\e[38;5;${_SHELLRC_COLIMA_COLOR:-244}m\]${_SHELLRC_COLIMA_VISIBLE-}'$white'${_SHELLRC_COLIMA_VISIBLE+]-}'
+  colima='[\[\e[38;5;${_SHELLRC_COLIMA_COLOR:-244}m\]●'$white']-'
   time="["$timeColor"\A"$white"]-"
   ip="[$ipColor$(_shellrc_lan_ip)$white]-"
   node='$(find -maxdepth 1 -type f -name "*.js*" 2>/dev/null | grep -q . && node -v | awk '"'"'{print"\033[0m['$nodeGreen'"$1"\033[0m]-"}'"'"')'$white
@@ -413,5 +390,4 @@ _shellrc_colima_cleanup" EXIT
   secondLine=$new_line$white$secondLineChar$usrPrompt"\[\e[0;33m\]🐈"$white
   PS1=$firstLine$secondLine
   _shellrc_colima_update
-  _SHELLRC_COLIMA_FIRST_PROMPT=1
 fi
