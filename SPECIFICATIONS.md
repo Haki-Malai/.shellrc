@@ -347,11 +347,24 @@ The prompt keeps higher-priority segments when space is limited. On each redraw 
 | `bbr` | Restart shortcut (`sudo shutdown -r now` on macOS, `shutdown -r 0` otherwise). | No stable output guaranteed. | Mirrors underlying shutdown command. | Host restart. | `alias bbr` (do not execute casually) |
 | `python` | Maps to `python3`. | Mirrors `python3`. | Mirrors `python3`. | None. | `alias python`; `python --version` |
 | `pip` | Maps to `pip3`. | Mirrors `pip3`. | Mirrors `pip3`. | Package management side effects depend on command. | `alias pip`; `pip --version` |
+| `colima-autoheal` (macOS) | Manages automatic recovery of the external default VM. | Agent state, health, recovery result or logs. | See script contract. | Installs a user LaunchAgent and may restart the external VM on reconnect. | Run `colima-autoheal --help` and `colima-autoheal status`. |
 | `colima-fix` | Runs `shell/colima-fix.sh` for the selected profile or the requested override. | Progress and Colima diagnostics. | Mirrors recovery result. | Stops and starts the targeted VM. | Run `colima-fix --help` and exercise recovery with stub tools. |
 | `nmr` | On Linux, restart NetworkManager. On macOS, flush DNS caches, restart `mDNSResponder`, and set `Wi-Fi` DNS servers to `1.1.1.1` and `8.8.8.8`. | No stable output guaranteed. | Mirrors underlying commands. | Network interruption/restart; on macOS also updates Wi-Fi DNS servers. | `alias nmr` |
 | `webunblocker` (Linux) | Remove `/etc/hosts`, then run `nmr`. | No stable output guaranteed. | Mirrors underlying commands. | Deletes `/etc/hosts`, restarts network. | `alias webunblocker` |
 
 ## 6) Repo Script Contracts
+
+### `shell/colima-autoheal.sh` (macOS)
+
+- `enable` installs or refreshes `~/Library/LaunchAgents/local.shellrc.colima-autoheal.plist` in the user's GUI session. Setup records the checkout path, physical Colima home and external volume UUID. The job runs at login, on mounts and every 30 seconds, independently of interactive shells. Use the standard Homebrew paths for Colima, Lima, Docker and jq.
+- Xcode Command Line Tools build and locally sign `Colima Autoheal.app` from `desktop/macos/colima-autoheal.m`. The app launches only the checkout's `check` command so macOS can request Removable Volumes access for that job. A denied configuration file open is logged and reported by `status` until a background check regains access.
+- Installation requires an existing default Docker VM. The agent checks that the writable external device holds `default/colima.yaml`, `_lima/colima/lima.yaml`, `_lima/colima/diffdisk` and `_lima/_disks/colima/datadisk`. Missing, internal, replaced or incomplete storage prevents recovery. No Colima home or VM disk is initialized. The pinned home also applies inside local projects.
+- A successful Docker ping and a numeric Lima host-agent PID establish that the VM ran during this boot. The agent recognizes a reconnect by observing the home disappear and return, or by seeing a new device node for the same volume. A clean stop removes the PID file. A missing or changed PID, reboot or stale PID without a previous successful ping cannot trigger recovery.
+- On reconnect with the same PID, the agent uses the Docker and published-service checks below. Two failures five seconds apart allow one `colima-fix` attempt. The PID file can survive a dead VM process. Recovery relies on Colima's stop and force-stop and the existing scoped SSH cleanup. It checks the external attachment again before each step and leaves global Docker context selection alone.
+- Manual and scheduled checks share a nonblocking file lock. The agent consumes the reconnect before attempting recovery, including when a repair fails or is interrupted. A new qualifying disconnect within five minutes defers recovery until the cooldown expires. An ordinary outage on a continuously attached drive never triggers a restart.
+- `status` reports the LaunchAgent state, last attempt and live health without repairing. `check` evaluates the same rules as the agent and reports health even when disabled. `logs` prints up to 100 recent lines. `disable` unloads and removes the agent and helper app and clears the running observation, retaining the last result and log under `~/Library/Application Support/local.shellrc.colima-autoheal/`. It leaves both VMs alone.
+- Successful actions and a cleanly stopped profile return 0. Bad syntax returns 2, a busy lock 75, missing probe tools 127, and unavailable storage, failed health or a deferred repair 1. Recovery propagates the repair command's exit status.
+- For manual verification, use a disposable home and stub storage and Colima commands. Run `enable`, inspect the plist with `plutil -lint`, simulate a missing drive and a broken socket on return, and run `check` twice. Verify one stop/force-stop/start sequence, the outcome in `status` and `logs`, and plist removal on `disable`. Repeat with a healthy socket and with a clean stop to verify zero restarts.
 
 ### `shell/colima-fix.sh`
 - Expected behavior:
@@ -475,6 +488,8 @@ Contracts in this document are grounded in:
 - `shell/functions/lscatclip.sh`
 - `shell/functions/lstype.sh`
 - `shell/functions/gdc.sh`
+- `desktop/macos/colima-autoheal.m`
+- `shell/colima-autoheal.sh`
 - `shell/colima-fix.sh`
 - `shell/colima-health.sh`
 - `shell/colima-storage.sh`

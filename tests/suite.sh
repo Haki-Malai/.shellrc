@@ -88,6 +88,9 @@ tests_suite_main() {
   run_test "lstype dir arg" test_lstype_dir_arg
   run_test "Colima approvals follow physical directories and isolate shells" test_colima_directories
   run_test "Colima mount guard, profile health and targeted recovery" test_colima_storage
+  if [ "$DOTS_OS" = mac ]; then
+    run_test "Colima autoheal launch agent and guarded reconnect recovery" test_colima_autoheal
+  fi
   run_test "colima-fix recovery and failure handling" test_colima_fix_recovery
   run_test "colima-fix rejects unavailable storage and dependencies" test_colima_fix_preconditions
   run_test "Colima SSH cleanup and service response checks" test_colima_health_protocols
@@ -419,6 +422,7 @@ test_pyenv_skips_foreign_unwritable_root() {
 test_aliases_exist() {
   alias ls >/dev/null 2>&1 || return 1
   alias vi >/dev/null 2>&1 || return 1
+  alias colima-autoheal | command grep -F -- '"$DOTS_ROOT/shell/colima-autoheal.sh"' >/dev/null || return 1
   alias colima-fix | command grep -F -- '"$DOTS_ROOT/shell/colima-fix.sh"' >/dev/null || return 1
   if [ "${DOTS_OS-}" = "mac" ]; then
     alias nmr >/dev/null 2>&1 || return 1
@@ -1743,6 +1747,193 @@ EOF
   chmod +x "$1/bin/colima" "$1/bin/curl" "$1/bin/ps"
   ln -s "$(command -v mv)" "$1/bin/mv"
 }
+
+# Keep the real plist encoder and file locking. All disk, VM and launchd
+# operations are confined to the fixture, including during failed recovery.
+tests__autoheal_fixture() {
+  mkdir -p "$1/bin" "$1/SSD & data/default" "$1/SSD & data/_lima/colima" "$1/SSD & data/_lima/_disks/colima"
+  touch "$1/SSD & data/default/colima.yaml" "$1/SSD & data/_lima/colima/lima.yaml" \
+    "$1/SSD & data/_lima/colima/diffdisk" "$1/SSD & data/_lima/_disks/colima/datadisk" "$1/calls"
+  echo 123 >"$1/SSD & data/_lima/colima/ha.pid"
+  cat >"$1/bin/stub" <<'STUB'
+#!/bin/bash
+set -eu
+case "${0##*/}" in
+  launchctl)
+    case "$1" in
+      print) test -f "$HOME/loaded" ;;
+      bootstrap) [ -f "$3" ] && touch "$HOME/loaded" ;;
+      bootout) rm "$HOME/loaded" ;;
+      *) exit 99 ;;
+    esac ;;
+  sysctl) echo "${BOOT:-first}" ;;
+  df) echo '/dev/disk99 1 1 0 100% /Volumes/Test' ;;
+  diskutil)
+    printf '{"DeviceNode":"/dev/disk99","Internal":%s,"Writable":true,"VolumeUUID":"%s"}\n' "${INTERNAL:-false}" "${DISK_ID:-original}" ;;
+  stat)
+    case "$2" in
+      %i) echo "${ATTACH:-1}" ;;
+      %r) /usr/bin/stat -Lf %d "$HOME" ;;
+      *) exec /usr/bin/stat "$@" ;;
+    esac ;;
+  sleep)
+    if [ -f "$HOME/transient" ]; then rm -f "$HOME/down"; fi ;;
+  ps) exit 0 ;;
+  curl)
+    [ ! -f "$HOME/down" ] || exit 28
+    case "$*" in
+      */_ping) echo OK ;;
+      */containers/json)
+        if [ -f "$HOME/forward" ]; then
+          echo '[{"Ports":[{"Type":"tcp","PrivatePort":4566,"PublicPort":14566}]}]'
+        else echo '[]'; fi ;;
+      */_localstack/health) exit 28 ;;
+      *) exit 99 ;;
+    esac ;;
+  colima)
+    echo "$*" >>"$HOME/calls"
+    [ "$COLIMA_HOME" = "$HOME/SSD & data" ] && [ "$LIMA_HOME" = "$COLIMA_HOME/_lima" ] || exit 99
+    case "$*" in
+      '--profile default stop')
+        if [ -f "$HOME/unplug" ]; then mv "$COLIMA_HOME" "$HOME/offline"; fi ;;
+      '--profile default stop --force') ;;
+      '--profile default start --activate=false --save-config=false')
+        [ ! -f "$HOME/fail" ] || exit 7
+        rm -f "$HOME/down" "$HOME/forward"
+        echo 456 >"$LIMA_HOME/colima/ha.pid" ;;
+      *) exit 99 ;;
+    esac ;;
+esac
+STUB
+  chmod +x "$1/bin/stub"
+  local cmd
+  for cmd in launchctl sysctl df diskutil stat sleep ps curl colima; do
+    ln -s stub "$1/bin/$cmd" || return 1
+  done
+}
+
+test_colima_autoheal() (
+  local tmp
+  tmp="$(make_tmp_dir)" || return 1
+  trap 'rm -rf "$tmp"' EXIT
+  tmp="$(cd "$tmp" && pwd -P)" || return 1
+  tests__autoheal_fixture "$tmp" || return 1
+  HOME="$tmp" PATH="$tmp/bin:$PATH" /bin/bash -s -- "$DOTS_ROOT/shell/colima-autoheal.sh" <<'CHECKS'
+set -eu
+auto="$1"
+export COLIMA_HOME="$HOME/SSD & data"
+label=local.shellrc.colima-autoheal
+plist="$HOME/Library/LaunchAgents/$label.plist"
+state="$HOME/Library/Application Support/$label"
+pidfile="$COLIMA_HOME/_lima/colima/ha.pid"
+reject() {
+  if "$@" >"$HOME/output" 2>&1; then echo "Unexpected success: $*"; exit 1; fi
+}
+reject "$auto" enable extra
+INTERNAL=true reject "$auto" enable
+[ ! -f "$plist" ]
+mv "$COLIMA_HOME/_lima/_disks/colima/datadisk" "$HOME/backup"
+reject "$auto" enable
+[ ! -e "$COLIMA_HOME/_lima/_disks/colima/datadisk" ]
+mv "$HOME/backup" "$COLIMA_HOME/_lima/_disks/colima/datadisk"
+"$auto" enable
+"$auto" enable
+agent="$(plutil -extract ProgramArguments.0 raw "$plist")"
+[ -x "$agent" ]
+[ "$(plutil -extract ShellrcScript raw "$state/Colima Autoheal.app/Contents/Info.plist")" = "$auto" ]
+[ "$(plutil -extract StartOnMount raw "$plist")" = true ]
+[ "$(plutil -extract EnvironmentVariables.COLIMA_HOME raw "$plist")" = "$COLIMA_HOME" ]
+"$auto" status | grep 'Health: healthy'
+reject lockf -k "$state/lock" "$auto" check
+grep 'already in progress' "$HOME/output"
+
+# Directory metadata can be visible even when the background job cannot open files.
+if [ "$UID" != 0 ]; then
+  chmod 000 "$COLIMA_HOME/default/colima.yaml"
+  SHELLRC_COLIMA_UUID=original reject "$agent"
+  chmod 600 "$COLIMA_HOME/default/colima.yaml"
+  reject "$auto" status
+  grep 'Removable Volumes' "$HOME/output"
+  SHELLRC_COLIMA_UUID=original "$agent"
+  "$auto" status | grep 'Health: healthy'
+fi
+
+# An ordinary outage, a healthy replug and a transient fault must all be inert.
+touch "$HOME/down"
+reject "$auto" check
+rm "$HOME/down"
+export ATTACH=2
+"$auto" check
+export ATTACH=3
+touch "$HOME/down" "$HOME/transient"
+"$auto" check
+rm "$HOME/transient"
+[ ! -s "$HOME/calls" ]
+
+# A missing or replaced disk must never fall back to the shell's local VM.
+mv "$COLIMA_HOME" "$HOME/offline"
+reject "$auto" check
+[ ! -e "$COLIMA_HOME" ]
+mv "$HOME/offline" "$COLIMA_HOME"
+touch "$HOME/down"
+DISK_ID=other reject "$auto" check
+INTERNAL=true reject "$auto" check
+[ ! -s "$HOME/calls" ]
+COLIMA_HOME="$HOME/.colima" COLIMA_PROFILE=local SHELLRC_COLIMA_UUID=original "$agent"
+[ ! -e "$HOME/.colima" ]
+[ "$(wc -l <"$HOME/calls")" -eq 3 ]
+"$auto" status | grep 'Last recovery: .* succeeded'
+"$auto" logs | grep 'default profile recovered'
+
+# Silent forward, cooldown, one failed start, and no retry on the same mount.
+touch "$HOME/forward"
+export ATTACH=4
+reject "$auto" check
+grep cooldown "$HOME/output"
+[ "$(wc -l <"$HOME/calls")" -eq 3 ]
+rm "$state/last"
+touch "$HOME/fail"
+reject "$auto" check
+"$auto" logs | grep 'failed (exit 7)'
+rm "$state/last"
+reject "$auto" check
+[ "$(wc -l <"$HOME/calls")" -eq 6 ]
+
+# A clean stop, stale PID alone or a new boot must not revive the machine.
+rm "$pidfile" "$HOME/forward" "$HOME/fail"
+touch "$HOME/down"
+export ATTACH=6
+"$auto" check | grep stopped
+echo 789 >"$pidfile"
+reject "$auto" check
+export ATTACH=7
+reject "$auto" check
+rm "$HOME/down"
+"$auto" check
+export ATTACH=8 BOOT=second
+touch "$HOME/down"
+reject "$auto" check
+[ "$(wc -l <"$HOME/calls")" -eq 6 ]
+
+# Loss after stop must prevent even the force-stop command from running.
+rm "$HOME/down"
+"$auto" check
+export ATTACH=9
+touch "$HOME/down" "$HOME/unplug"
+reject "$auto" check
+[ "$(wc -l <"$HOME/calls")" -eq 7 ]
+[ ! -e "$COLIMA_HOME" ]
+"$auto" disable
+"$auto" disable
+[ ! -e "$plist" ]
+[ ! -e "$HOME/loaded" ]
+[ ! -e "$state/watch" ]
+[ ! -e "$agent" ]
+mv "$HOME/offline" "$COLIMA_HOME"
+reject "$auto" check
+[ "$(wc -l <"$HOME/calls")" -eq 7 ]
+CHECKS
+)
 
 test_colima_fix_recovery() (
   local tmp output rc expected

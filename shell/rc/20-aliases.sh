@@ -11,3 +11,4 @@ alias bbr='[[ "$DOTS_OS" == mac ]] && sudo shutdown -r now || shutdown -r 0'
 alias python=python3
 alias pip=pip3
 alias colima-fix='"$DOTS_ROOT/shell/colima-fix.sh"'
+alias colima-autoheal='"$DOTS_ROOT/shell/colima-autoheal.sh"'

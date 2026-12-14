@@ -23,22 +23,28 @@ here="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)" || exit 1
 . "$here/colima-health.sh" || exit 1
 . "$here/colima-storage.sh" || exit 1
 
-# Preserve standalone custom homes and recheck directory approvals for managed shells.
+# Preserve standalone custom homes and autoheal's pinned external VM. Recheck
+# directory approvals for interactive use, including a change made in another tab.
 profile=default
 start_args=(start)
-if [[ $# -gt 0 || (
+if [[ $# -gt 0 || ( -z "${SHELLRC_COLIMA_VOLUME-}" &&
     ( "${DOTS_OS-}" = mac || "$OSTYPE" = darwin* ) &&
     ( -z "${COLIMA_HOME-}" || "$COLIMA_HOME" = "$HOME/.colima" ||
       "$COLIMA_HOME" = "${SHELLRC_COLIMA_EXTERNAL_VOLUME:-/Volumes/External}/colima" ) ) ]]; then
   _shellrc_colima_select "${1#--}"
   profile="$COLIMA_PROFILE"
   start_args+=(--activate=false --save-config=false)
+elif [ -n "${SHELLRC_COLIMA_VOLUME-}" ]; then
+  # Background recovery must not change the user's active Docker context.
+  start_args+=(--activate=false --save-config=false)
 fi
 colima_home="${COLIMA_HOME:-$HOME/.colima}"
 config="$colima_home/$profile/colima.yaml"
 
+# Autoheal pins the verified external attachment across every mutating step.
 require_storage() {
-  if [ ! -r "$config" ]; then
+  if [ ! -r "$config" ] ||
+     { [ -n "${SHELLRC_COLIMA_VOLUME:-}" ] && [ "$(colima_health_volume "$colima_home")" != "$SHELLRC_COLIMA_VOLUME" ]; }; then
     printf 'colima-fix: %s profile storage/configuration unavailable: %s\n' "$profile" "$config" >&2
     exit 1
   fi
@@ -58,22 +64,5 @@ require_storage
 printf 'colima-fix: starting %s profile\n' "$profile"
 colima --profile "$profile" "${start_args[@]}" || exit $?
 
-response=''
-docker_healthy=0
-for attempt in 1 2 3 4 5; do
-  if response="$(curl --noproxy '*' --silent --show-error --fail --max-time 1 --unix-socket "$colima_home/$profile/docker.sock" http://localhost/_ping)" && [ "$response" = OK ]; then
-    docker_healthy=1
-    break
-  fi
-  [ "$attempt" -eq 5 ] || sleep 1
-done
-if [ "$docker_healthy" -ne 1 ]; then
-  printf 'colima-fix: startup completed but Docker health check failed\n' >&2
-  exit 1
-fi
-if ! containers="$(curl --noproxy '*' --silent --show-error --fail --max-time 3 --unix-socket "$colima_home/$profile/docker.sock" http://localhost/containers/json)"; then
-  printf 'colima-fix: cannot inspect published container ports\n' >&2
-  exit 1
-fi
-colima_health_verify <<<"$containers" || exit 1
+colima_health_check "$colima_home" 5 "$profile" || exit 1
 printf 'colima-fix: %s profile recovered; Docker is responding; supported published service checks passed\n' "$profile"

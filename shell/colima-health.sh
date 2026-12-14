@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Process cleanup and application-protocol checks for colima-fix.
+# Storage, process cleanup and application-protocol checks for Colima.
 
 # /** List this user's SSH masters, refusing cleanup while the host agent runs.
 #  * @param $1 Absolute Lima instance directory.
@@ -107,6 +107,55 @@ colima_health_verify() {
     done
     printf 'colima-fix: %s responds through %s:%s\n' "$label" "$host" "$port"
   done <<<"$endpoints"
+}
+
+# Probe once for monitoring, or allow Docker and each forward to settle after start.
+colima_health_ping() {
+  local response
+  response="$(curl --noproxy '*' --silent --show-error --fail --max-time 1 --unix-socket "$1/${2:-default}/docker.sock" http://localhost/_ping)" &&
+    [ "$response" = OK ]
+}
+
+colima_health_check() {
+  local home="$1" attempts="${2:-1}" profile="${3:-default}" attempt containers
+  for ((attempt=1; attempt<=attempts; attempt++)); do
+    if colima_health_ping "$home" "$profile"; then break; fi
+    if [ "$attempt" -eq "$attempts" ]; then
+      printf 'colima-fix: Docker health check failed\n' >&2
+      return 1
+    fi
+    sleep 1
+  done
+  if ! containers="$(curl --noproxy '*' --silent --show-error --fail --max-time 3 --unix-socket "$home/$profile/docker.sock" http://localhost/containers/json)"; then
+    printf 'colima-fix: cannot inspect published container ports\n' >&2
+    return 1
+  fi
+  colima_health_verify "$attempts" <<<"$containers"
+}
+
+# Identify both the volume and this attachment. A replug can reuse the BSD disk
+# name between polls, but creates a new devfs node. Never provision a missing VM.
+colima_health_volume() {
+  local home="$1" node uuid device file devices actual
+  [ -d "$home" ] || return 1
+  node="$(df -P "$home" | awk 'END {print $1}')" || return 1
+  [[ "$node" == /dev/disk* ]] || return 1
+  uuid="$(diskutil info -plist "$node" | plutil -convert json -o - - | jq -er --arg node "$node" '
+    select(.DeviceNode == $node and .Internal == false and .Writable == true) |
+    .VolumeUUID | select(type == "string" and length > 0)')" || return 1
+  device="$(stat -f %r "$node")" || return 1
+  local files=("$home/default/colima.yaml" "$home/_lima/colima/lima.yaml"
+               "$home/_lima/colima/diffdisk" "$home/_lima/_disks/colima/datadisk")
+  for file in "${files[@]}"; do
+    [ -f "$file" ] && [ -r "$file" ] || return 1
+  done
+  devices="$(stat -Lf %d "$home" "$home/default" "$home/_lima" "$home/_lima/colima" \
+    "$home/_lima/_disks" "$home/_lima/_disks/colima" "${files[@]}")" || return 1
+  while read -r actual; do
+    [ "$actual" = "$device" ] || return 1
+  done <<<"$devices"
+  printf '%s:' "$uuid"
+  stat -f %i "$node"
 }
 
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then

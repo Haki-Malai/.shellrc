@@ -128,6 +128,35 @@ to remove one. The prompt dot and `colima-fix` follow the selected VM.
 To recover a specific VM, use `colima-fix --local` or `colima-fix --external`.
 Recovery interrupts workloads on that VM.
 
+## Automatic Colima recovery on macOS
+
+With the SSD connected, open a shell outside any local Colima project. Use
+an existing default Docker VM on the external volume. For a different mount
+point, set `SHELLRC_COLIMA_EXTERNAL_VOLUME` before loading `.shellrc`.
+Setup uses the Xcode Command Line Tools and the standard Apple Silicon and
+Intel Homebrew paths for Colima, Lima, Docker and jq. Keep this checkout
+on the Mac so it remains accessible when the drive disconnects.
+
+```bash
+colima-autoheal enable
+colima-autoheal status
+colima-autoheal check    # Evaluate now
+colima-autoheal logs     # View recent recovery attempts
+```
+
+Run `enable` once per Mac and again after moving the checkout or changing
+the drive. It installs a login LaunchAgent that works with all terminals
+closed. Allow **Colima Autoheal** to access removable volumes when macOS
+prompts. Check `status` for permission errors, last recovery and live health.
+If Docker is already down at setup, start the external profile when ready.
+Automatic recovery waits until it sees Docker respond.
+
+After a reconnect, the agent checks Docker and the supported published
+services twice before it can call `colima-fix`. A clean stop leaves the VM
+off. A failed repair is logged and requires attention. Use `logs` to see
+what failed. Run `colima-autoheal disable` to remove the agent and leave
+the VM as it is.
+
 ## 14 pt text on macOS
 
 Run this from the repository root to set the macOS 26 default reading size and
